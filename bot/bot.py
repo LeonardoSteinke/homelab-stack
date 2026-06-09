@@ -58,10 +58,10 @@ def is_master(uid: int) -> bool:
 def is_guest(uid: int) -> bool:
     return uid in GUEST_IDS
 OLLAMA_MODEL    = os.environ.get("OLLAMA_MODEL", "qwen3:4b")
-# Modelo separado só para roteamento (TASK/CHAT). Precisa ser rápido e sem
-# thinking mode — qwen2.5:3b é ideal. qwen3 pensa antes de responder e com
-# num_predict pequeno nunca chega ao "TASK"/"CHAT", quebrando o roteamento.
-ROUTER_MODEL    = os.environ.get("ROUTER_MODEL", "qwen2.5:3b")
+# Mesmo modelo para roteamento e chat — evita carregar 2 LLMs em 4 GB de VRAM.
+# qwen3 pensa antes de responder; num_predict do router precisa ser alto o
+# suficiente para o thinking completar (~500 tokens) antes do "TASK"/"CHAT".
+ROUTER_MODEL    = os.environ.get("ROUTER_MODEL", OLLAMA_MODEL)
 OLLAMA_URL      = os.environ.get("OLLAMA_URL", "http://localhost:11434")
 # OLLAMA_THINK=true habilita thinking mode do qwen3 nas respostas de chat.
 # O raciocínio interno é removido antes de exibir — usuário vê só a resposta.
@@ -193,7 +193,7 @@ async def needs_claude(text: str) -> bool:
                         {"role": "user", "content": text},
                     ],
                     "stream": False,
-                    "options": {"num_predict": 5, "temperature": 0},
+                    "options": {"num_predict": 800, "temperature": 0},
                 },
             )
             resp.raise_for_status()
