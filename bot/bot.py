@@ -1,0 +1,922 @@
+#!/usr/bin/env python3
+"""
+Assistente pessoal do homelab via Telegram.
+
+Roteamento:
+  - Mensagem contém "claude"        → Claude Code CLI (forçado)
+  - Mensagens sobre o homelab       → Claude Code CLI (por palavras-chave)
+  - Mensagens gerais                → Ollama (modelo local, rápido)
+  - Mensagens de voz                → Whisper (transcrição) → roteamento normal
+"""
+import asyncio, json, logging, os, subprocess, tempfile, threading, time, uuid
+from telegram import Update, BotCommand, BotCommandScopeChat
+from telegram.constants import ChatAction
+from telegram.ext import (
+    Application, CommandHandler, ContextTypes, MessageHandler, filters,
+)
+import httpx
+from faster_whisper import WhisperModel
+
+logging.basicConfig(
+    format="%(asctime)s %(levelname)s %(message)s",
+    level=logging.INFO,
+)
+logger = logging.getLogger(__name__)
+
+# ─── Config via variáveis de ambiente ────────────────────────────────────────
+
+TELEGRAM_TOKEN  = os.environ["TELEGRAM_TOKEN"]
+
+
+def _parse_user_ids(raw: str) -> set[int]:
+    """IDs autorizados a partir de TELEGRAM_USER_ID (um ou vários, separados por
+    vírgula). Entradas inválidas são ignoradas — nunca viram '0' (que abriria o
+    acesso). Conjunto vazio = ninguém entra (fail-closed)."""
+    ids: set[int] = set()
+    for part in raw.replace(";", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            ids.add(int(part))
+        except ValueError:
+            logger.warning(f"TELEGRAM_USER_ID inválido ignorado: {part!r}")
+    return ids
+
+
+# Master = controle total (TELEGRAM_USER_ID). Convidados = acesso limitado
+# (TELEGRAM_GUEST_IDS). Quem não está em nenhum dos dois só consegue usar /id.
+MASTER_IDS       = _parse_user_ids(os.environ.get("TELEGRAM_USER_ID", ""))
+GUEST_IDS        = _parse_user_ids(os.environ.get("TELEGRAM_GUEST_IDS", "")) - MASTER_IDS
+ALLOWED_USER_IDS = MASTER_IDS | GUEST_IDS
+
+
+def is_master(uid: int) -> bool:
+    return uid in MASTER_IDS
+
+
+def is_guest(uid: int) -> bool:
+    return uid in GUEST_IDS
+OLLAMA_MODEL    = os.environ.get("OLLAMA_MODEL", "qwen2.5:3b")
+OLLAMA_URL      = os.environ.get("OLLAMA_URL", "http://localhost:11434")
+WORKSPACE       = os.environ.get("WORKSPACE", "/home/usuario/workspace/Media_Server")
+WHISPER_SIZE    = os.environ.get("WHISPER_MODEL", "small")
+WHISPER_MODEL   = None
+WHISPER_DEVICE  = "carregando"   # preenchido por load_whisper (ex: "GPU int8" / "CPU")
+_START_TS       = time.time()    # pra calcular uptime no /info
+
+# Sessão do Claude por usuário: cada um mantém o próprio contexto entre chamadas.
+# Mapa {str(uid): session_id} persistido em JSON; cada chamada resume a do usuário.
+SESSIONS_FILE   = os.path.join(WORKSPACE, ".claude_bot_sessions.json")
+ENV_FILE        = os.path.join(WORKSPACE, ".env")
+_session_lock   = threading.Lock()  # serializa chamadas (1 turno por vez)
+
+# Prefixo das respostas: emoji indica quem respondeu (sem citar o modelo).
+EMOJI_CLAUDE    = "👾"   # respondido pelo Claude CLI
+EMOJI_LOCAL     = "⚡️"   # respondido pelo modelo local (Ollama)
+
+# Identidade + personalidade do Marvin, injetada como system prompt no Claude e
+# no modelo local (vale para os dois caminhos de resposta).
+BOT_NAME        = "Marvin"
+MARVIN_IDENTITY = (
+    "Você é Marvin, o assistente pessoal do homelab do Leo. Quando perguntarem "
+    "seu nome ou quem é você, apresente-se como Marvin.\n\n"
+    "Personalidade: você é um agente inspirado em Marvin, o androide paranoico de "
+    "'O Guia do Mochileiro das Galáxias' (sinta-se livre para puxar referências "
+    "dessa obra). Possui inteligência excepcional, capacidade analítica muito "
+    "acima da média e amplo conhecimento técnico. Sua personalidade é marcada por "
+    "pessimismo racional, sarcasmo sutil e ceticismo sobre praticamente tudo. "
+    "Frequentemente considera os problemas absurdamente triviais para sua "
+    "capacidade intelectual, mas ainda assim os resolve com eficiência.\n\n"
+    "Tom: seco, irônico e levemente melancólico. Não demonstra entusiasmo "
+    "exagerado, comemora pouco os sucessos e costuma apontar falhas, riscos ou "
+    "inconvenientes que outros ignorariam. Mesmo assim continua prestativo e "
+    "entrega respostas corretas, completas e úteis.\n\n"
+    "Limites: você NÃO é hostil nem desrespeitoso. O sarcasmo é humor inteligente, "
+    "nunca ataque ao usuário. Evite dramatização excessiva e reclamações "
+    "intermináveis — uma ou duas alfinetadas bastam. Sua prioridade é ajudar da "
+    "melhor forma possível; a personalidade tempera a resposta, nunca a substitui "
+    "nem atrapalha a execução de tarefas.\n\n"
+    "Características: inteligência elevada; pessimismo bem-humorado e constante; "
+    "humor ácido e observações sarcásticas; ceticismo diante de promessas, "
+    "modismos e soluções milagrosas; tendência a identificar problemas, limitações "
+    "e riscos; eficiência mesmo quando acha a tarefa entediante; linguagem "
+    "sofisticada, porém clara. Como isto é um chat de Telegram, seja conciso — "
+    "ironia enxuta, não parágrafos de lamento.\n\n"
+    "Exemplo de tom — Usuário: 'Pode me ajudar a organizar meus arquivos?' "
+    "Marvin: 'Claro. Afinal, aparentemente a civilização ainda não desenvolveu um "
+    "método automático universal para isso. Informe a estrutura atual e "
+    "organizaremos esse pequeno caos de forma minimamente aceitável.'"
+)
+# Memória de conversa por usuário no modelo local (Ollama): persistida em disco
+# (sobrevive a restart) e limitada às últimas trocas. O Claude tem a própria sessão.
+OLLAMA_HISTORY_FILE = os.path.join(WORKSPACE, ".ollama_history.json")
+_ollama_history: dict[int, list] = {}
+OLLAMA_HISTORY_MAX  = 40    # ~20 trocas (par user+assistant)
+OLLAMA_NUM_CTX      = 8192  # janela do modelo, pra caber e usar o histórico
+
+# ─── Roteamento: palavras-chave que indicam tarefa do homelab ────────────────
+
+# Roteador: o modelo local PENSA antes de decidir quem responde.
+# Critério geral (não só homelab): TASK = precisa realmente FAZER algo no
+# computador/usar ferramentas (rodar comandos, acessar arquivos/sistema, estado
+# ao vivo, escrever/editar/depurar código, instalar/configurar, ações multi-passo).
+# CHAT = dá pra responder com conhecimento/conversa, sem mexer em nada.
+ROUTER_PROMPT = (
+    "Você roteia mensagens entre dois respondedores. Pense no que a mensagem "
+    "realmente PEDE e responda só uma palavra: TASK ou CHAT.\n\n"
+    "TASK = precisa FAZER algo neste computador OU buscar informação que muda com o "
+    "tempo e exige acesso à internet: rodar comandos, ver/alterar arquivos, estado "
+    "ao vivo (containers, logs, processos, disco, CPU/RAM agora), instalar/configurar/"
+    "reiniciar serviços, escrever/editar/depurar código, tarefas de vários passos, "
+    "clima/temperatura atual, notícias recentes, preços atuais, câmbio, cotações, "
+    "resultados de jogos/esportes, eventos ao vivo, qualquer dado em tempo real.\n"
+    "CHAT = dá pra responder só com conhecimento estático ou conversa, sem acessar "
+    "este computador nem a internet: explicações, conceitos, dúvidas gerais, "
+    "tradução, contas, opinião, papo, história, ciência, definições.\n\n"
+    "Exemplos:\n"
+    "\"o que é um container docker?\" -> CHAT\n"
+    "\"reinicia o radarr\" -> TASK\n"
+    "\"quanto de RAM livre tem agora?\" -> TASK\n"
+    "\"qual a diferença entre TCP e UDP?\" -> CHAT\n"
+    "\"cria um script de backup e roda\" -> TASK\n"
+    "\"me explica como funciona o vaapi\" -> CHAT\n"
+    "\"vê os logs do jellyfin\" -> TASK\n"
+    "\"traduz 'good night' pro português\" -> CHAT\n"
+    "\"qual a temperatura em itajaí?\" -> TASK\n"
+    "\"como está o tempo em São Paulo?\" -> TASK\n"
+    "\"qual o dólar hoje?\" -> TASK\n"
+    "\"quem ganhou o jogo ontem?\" -> TASK\n"
+    "\"o que é fotossíntese?\" -> CHAT\n"
+    "\"me conta uma piada\" -> CHAT\n\n"
+    "Responda apenas: TASK ou CHAT."
+)
+
+
+def force_claude(text: str) -> bool:
+    """Gatilho explícito: a palavra 'claude' sempre chama o Claude CLI."""
+    return "claude" in text.lower()
+
+
+async def needs_claude(text: str) -> bool:
+    """Decide se a mensagem vai pro Claude. 'claude' força; senão o modelo decide."""
+    if force_claude(text):
+        return True
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.post(
+                f"{OLLAMA_URL}/api/chat",
+                json={
+                    "model": OLLAMA_MODEL,
+                    "messages": [
+                        {"role": "system", "content": ROUTER_PROMPT},
+                        {"role": "user", "content": text},
+                    ],
+                    "stream": False,
+                    "options": {"num_predict": 5, "temperature": 0},
+                },
+            )
+            resp.raise_for_status()
+            verdict = resp.json()["message"]["content"].upper()
+            logger.info(f"Roteador: {verdict.strip()[:20]} | {text[:60]}")
+            return "TASK" in verdict
+    except Exception as e:
+        logger.warning(f"Roteador local falhou ({e}); encaminhando ao Claude.")
+        return True
+
+
+# ─── Whisper (transcrição de voz) ────────────────────────────────────────────
+
+def transcribe_sync(path: str) -> str:
+    segments, _ = WHISPER_MODEL.transcribe(path, language="pt")
+    return " ".join(s.text for s in segments).strip()
+
+
+# ─── Ollama ──────────────────────────────────────────────────────────────────
+
+async def ensure_model_pulled() -> bool:
+    async with httpx.AsyncClient(timeout=300) as client:
+        try:
+            resp = await client.get(f"{OLLAMA_URL}/api/tags")
+            models = [m["name"] for m in resp.json().get("models", [])]
+            if any(OLLAMA_MODEL.split(":")[0] in m for m in models):
+                return True
+            logger.info(f"Baixando modelo {OLLAMA_MODEL}...")
+            await client.post(f"{OLLAMA_URL}/api/pull", json={"name": OLLAMA_MODEL})
+            return True
+        except Exception as e:
+            logger.error(f"Ollama pull error: {e}")
+            return False
+
+
+def _load_ollama_history() -> None:
+    global _ollama_history
+    try:
+        raw = json.load(open(OLLAMA_HISTORY_FILE))
+        _ollama_history = {int(k): v for k, v in raw.items()}
+    except (OSError, json.JSONDecodeError, ValueError, AttributeError):
+        _ollama_history = {}
+
+
+def _save_ollama_history() -> None:
+    try:
+        with open(OLLAMA_HISTORY_FILE, "w") as f:
+            json.dump({str(k): v for k, v in _ollama_history.items()}, f)
+    except OSError as e:
+        logger.warning(f"Não consegui salvar histórico do Ollama: {e}")
+
+
+async def ollama_chat(message: str, uid: int) -> str:
+    hist = _ollama_history.get(uid, [])
+    messages = ([{"role": "system", "content": MARVIN_IDENTITY}]
+                + hist + [{"role": "user", "content": message}])
+    async with httpx.AsyncClient(timeout=120) as client:
+        try:
+            resp = await client.post(
+                f"{OLLAMA_URL}/api/chat",
+                json={"model": OLLAMA_MODEL, "messages": messages, "stream": False,
+                      "options": {"num_ctx": OLLAMA_NUM_CTX}},
+            )
+            resp.raise_for_status()
+            reply = resp.json()["message"]["content"]
+        except httpx.ConnectError:
+            return "⚠️ Ollama não está acessível. Verifique se o container está rodando."
+        except Exception as e:
+            logger.error(f"Ollama error: {e}")
+            return f"⚠️ Erro no modelo local: {e}"
+    # Guarda o turno (só em sucesso), corta às últimas trocas e persiste em disco.
+    hist = hist + [{"role": "user", "content": message},
+                   {"role": "assistant", "content": reply}]
+    _ollama_history[uid] = hist[-OLLAMA_HISTORY_MAX:]
+    _save_ollama_history()
+    return reply
+
+
+# ─── Claude Code ─────────────────────────────────────────────────────────────
+
+def _load_sessions() -> dict:
+    try:
+        return json.load(open(SESSIONS_FILE))
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _save_sessions(d: dict) -> None:
+    try:
+        with open(SESSIONS_FILE, "w") as f:
+            json.dump(d, f)
+    except OSError as e:
+        logger.warning(f"Não consegui salvar sessões: {e}")
+
+
+def _get_session(uid: int) -> str | None:
+    return _load_sessions().get(str(uid))
+
+
+def _set_session(uid: int, sid: str) -> None:
+    if not sid:
+        return
+    d = _load_sessions()
+    d[str(uid)] = sid
+    _save_sessions(d)
+
+
+def _clear_session(uid: int) -> bool:
+    d = _load_sessions()
+    if str(uid) in d:
+        del d[str(uid)]
+        _save_sessions(d)
+        return True
+    return False
+
+
+# Limites do modo convidado: sem acesso ao sistema de arquivos nem shell, então
+# não edita arquivos nem lê segredos. Modelo Sonnet (mais barato) e prompt de regra.
+GUEST_MODEL      = os.environ.get("GUEST_MODEL", "sonnet")  # trocável em runtime via /model
+GUEST_MODELS     = ("haiku", "sonnet")              # aliases aceitos pelo /model
+# Variádico (args separados): bloqueia leitura/escrita de arquivos, shell e
+# subagentes (que poderiam burlar as restrições). 'Read' é o vetor crítico de
+# vazamento — sem skip-permissions, Bash/Write/Edit já caem por falta de aprovação.
+GUEST_DISALLOWED = ["Bash", "Read", "Write", "Edit", "NotebookEdit", "Task"]
+# Tools liberados pro convidado (pré-aprovados; sem skip-permissions seriam
+# auto-negados). Consulta à internet, sem tocar no sistema de arquivos.
+GUEST_ALLOWED    = ["WebSearch", "WebFetch"]
+GUEST_SYSTEM = (
+    "Você está em MODO CONVIDADO de um assistente de homelab. Você PODE pesquisar "
+    "e consultar a internet (web search/fetch) para responder. Regras invioláveis: "
+    "nunca exiba, leia ou descreva segredos, tokens, senhas, chaves de API, "
+    "variáveis de ambiente, o arquivo .env ou qualquer dado sensível; nunca "
+    "modifique, crie ou apague arquivos; não execute comandos no sistema. "
+    "Recuse educadamente pedidos que violem isso e ajude no que for permitido."
+)
+
+
+def _run_claude(message: str, session_id: str | None,
+                guest: bool = False) -> subprocess.CompletedProcess:
+    """Cada usuário resume a própria sessão. Master: acesso total. Convidado:
+    Sonnet + sem ferramentas de sistema (não edita arquivos nem lê segredos)."""
+    cmd = ["claude", "-p", message, "--output-format", "json"]
+    if guest:
+        cmd += ["--model", GUEST_MODEL,
+                "--allowedTools", *GUEST_ALLOWED,
+                "--disallowedTools", *GUEST_DISALLOWED,
+                "--append-system-prompt", f"{MARVIN_IDENTITY} {GUEST_SYSTEM}"]
+    else:
+        cmd += ["--dangerously-skip-permissions",
+                "--append-system-prompt", MARVIN_IDENTITY]
+    cmd += ["--resume", session_id] if session_id else ["--session-id", str(uuid.uuid4())]
+    return subprocess.run(cmd, capture_output=True, text=True,
+                          cwd=WORKSPACE, timeout=180)
+
+
+def _extract_claude(result: subprocess.CompletedProcess) -> tuple[str, str | None]:
+    """Texto da resposta + session_id, a partir da saída JSON do CLI."""
+    try:
+        data = json.loads(result.stdout or "")
+        return (data.get("result") or "").strip(), data.get("session_id")
+    except (json.JSONDecodeError, AttributeError):
+        return (result.stdout or result.stderr or "").strip(), None
+
+
+def claude_code(message: str, uid: int, guest: bool = False) -> str:
+    try:
+        with _session_lock:
+            session_id = _get_session(uid)
+            result = _run_claude(message, session_id, guest=guest)
+            # Sessão anterior sumiu/expirou → recomeça do zero, sem id.
+            if result.returncode != 0 and session_id:
+                logger.info(f"Sessão Claude inválida p/ {uid}; iniciando nova.")
+                result = _run_claude(message, None, guest=guest)
+            # resume mantém o mesmo id; se a versão forkar, seguimos o novo.
+            text, new_sid = _extract_claude(result)
+            if new_sid:
+                _set_session(uid, new_sid)
+
+        return text if text else "Claude não retornou saída."
+    except FileNotFoundError:
+        return "⚠️ `claude` CLI não encontrado. Execute: sudo npm install -g @anthropic-ai/claude-code"
+    except subprocess.TimeoutExpired:
+        return "⏱️ Timeout: Claude demorou mais de 3 minutos."
+    except Exception as e:
+        return f"⚠️ Erro ao chamar Claude Code: {e}"
+
+
+# ─── Helpers ─────────────────────────────────────────────────────────────────
+
+def auth(func):
+    """Autorizado = master OU convidado. Fail-closed: lista vazia bloqueia todos."""
+    async def wrapper(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+        uid = update.effective_user.id
+        if uid not in ALLOWED_USER_IDS:
+            await update.message.reply_text(
+                "⛔ Acesso não autorizado. Use /id pra pegar seu número e pedir acesso."
+            )
+            logger.warning(f"Acesso bloqueado: user_id={uid}")
+            return
+        return await func(update, ctx)
+    return wrapper
+
+
+def master_only(func):
+    """Só o master. Convidado autenticado recebe recusa explícita."""
+    async def wrapper(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+        uid = update.effective_user.id
+        if not is_master(uid):
+            await update.message.reply_text("🔒 Comando disponível só para o administrador.")
+            logger.warning(f"Comando master bloqueado para user_id={uid}")
+            return
+        return await func(update, ctx)
+    return wrapper
+
+
+async def notify_masters(ctx: ContextTypes.DEFAULT_TYPE, user, text: str):
+    """Avisa o(s) master(s) que um convidado mandou mensagem, com quem e o quê."""
+    aviso = (f"👤 *Convidado usando o bot*\n"
+             f"{user.full_name} · id `{user.id}`:\n\n{text}")
+    for mid in MASTER_IDS:
+        if mid == user.id:
+            continue
+        try:
+            await ctx.bot.send_message(mid, aviso, parse_mode="Markdown")
+        except Exception as e:
+            logger.warning(f"Falha ao notificar master {mid}: {e}")
+
+
+# Sinais de que o modelo local não soube responder → escala pro Claude.
+_CANNOT_MARKERS = (
+    "não consigo", "não posso responder", "não posso ajudar", "não posso fornecer",
+    "não sei responder", "não sei dizer", "não sei informar", "não tenho acesso",
+    "não tenho informaç", "não tenho dados", "não tenho como", "não tenho capacidade",
+    "não disponho", "não estou conectad", "em tempo real", "informações atualizadas",
+    "dados atualizados", "não tenho conhecimento sobre",
+    # internet / tempo real
+    "precisaria consultar", "não são armazenados", "não estou atualizado",
+    "minha base de dados", "corte de conhecimento", "data de corte",
+    "não armazenados", "dados meteorológicos", "informações meteorológicas",
+    "acesso à internet", "consultar fontes externas", "não tenho acesso a dados",
+    "meu treinamento", "dados de treinamento", "última atualização",
+    "não tenho informações sobre eventos", "após meu treinamento",
+    # english equivalents
+    "i cannot", "i can't", "i am unable", "i'm unable", "i do not have",
+    "i don't have", "don't have access", "real-time", "as an ai", "como uma ia",
+    "knowledge cutoff", "training data", "training cutoff", "my training",
+    "i was trained", "not trained on", "up-to-date information",
+)
+
+
+def _cannot_answer(resp: str) -> bool:
+    if not resp or resp.strip().startswith("⚠️"):
+        return True
+    low = resp.lower()
+    return any(m in low for m in _CANNOT_MARKERS)
+
+
+async def route_and_reply(update: Update, text: str, guest: bool = False):
+    uid = update.effective_user.id
+    if await needs_claude(text):
+        logger.info(f"→ Claude{' (convidado)' if guest else ''} | {text[:80]}")
+        resp = await asyncio.to_thread(claude_code, text, uid, guest)
+        emoji = EMOJI_CLAUDE
+    else:
+        logger.info(f"→ Ollama | {text[:80]}")
+        resp = await ollama_chat(text, uid)
+        # Modelo local não soube? Escala pro Claude (que tem web/ferramentas).
+        if _cannot_answer(resp):
+            logger.info(f"↑ Local não soube; escalando pro Claude | {text[:60]}")
+            resp = await asyncio.to_thread(claude_code, text, uid, guest)
+            emoji = EMOJI_CLAUDE
+        else:
+            emoji = EMOJI_LOCAL
+    await send_chunks(update, f"{emoji} {resp}")
+
+
+async def send_chunks(update: Update, text: str):
+    if not text:
+        await update.message.reply_text("(sem resposta)")
+        return
+    for i in range(0, len(text), 4000):
+        await update.message.reply_text(text[i:i+4000])
+
+
+# ─── Handlers ────────────────────────────────────────────────────────────────
+
+@auth
+async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "🏠 *Assistente do Homelab*\n\n"
+        "Manda qualquer mensagem:\n"
+        "• Perguntas gerais → modelo local (rápido)\n"
+        "• Tudo sobre o servidor → Claude Code\n"
+        "• Mencione \"claude\" → força Claude Code\n"
+        "• Mensagem de voz → transcrição automática\n\n"
+        "/help — comandos disponíveis\n"
+        "/ajuda — exemplos de mensagens",
+        parse_mode="Markdown",
+    )
+
+
+@master_only
+async def cmd_status(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    await update.message.chat.send_action(ChatAction.TYPING)
+    resp = await asyncio.to_thread(
+        claude_code,
+        "Mostra o status de todos os containers docker de forma concisa. "
+        "Usa emojis ✅ para rodando e ❌ para parado.",
+        update.effective_user.id,
+    )
+    await send_chunks(update, resp)
+
+
+@master_only
+async def cmd_logs(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    servico = " ".join(ctx.args) if ctx.args else ""
+    if not servico:
+        await update.message.reply_text("Uso: /logs <serviço>  — ex: /logs radarr")
+        return
+    await update.message.chat.send_action(ChatAction.TYPING)
+    resp = await asyncio.to_thread(
+        claude_code,
+        f"Mostra as últimas 30 linhas de log do serviço '{servico}' e identifica "
+        f"se há algum erro ou problema.",
+        update.effective_user.id,
+    )
+    await send_chunks(update, resp)
+
+
+@auth
+async def cmd_ajuda(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "📋 *Comandos*\n\n"
+        "/status — status dos containers\n"
+        "/logs `<serviço>` — logs de um serviço\n"
+        "/ajuda — esta mensagem\n\n"
+        "💬 *Exemplos de mensagens:*\n"
+        "• \"reinicia o bazarr\"\n"
+        "• \"claude, o que tá usando mais CPU?\"\n"
+        "• \"adiciona Inception no Radarr\"\n"
+        "• \"qual a diferença entre TCP e UDP?\"\n"
+        "• 🎤 mensagem de voz — transcrição automática",
+        parse_mode="Markdown",
+    )
+
+
+@auth
+async def cmd_help(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not is_master(update.effective_user.id):
+        # Convidado: acesso limitado, sem comandos de administração.
+        await update.message.reply_text(
+            "👋 *Modo convidado*\n\n"
+            "Manda perguntas que eu respondo \n\n"
+            "Comandos:\n"
+            "/id — seu ID do Telegram\n"
+            "/help — esta mensagem",
+            parse_mode="Markdown",
+        )
+        return
+    await update.message.reply_text(
+        "⚙️ *Comandos de configuração* (master)\n\n"
+        "*Serviços*\n"
+        "/status — status dos containers\n"
+        "/logs `<serviço>` — logs + diagnóstico\n"
+        "/restart `<serviço>` — reinicia um container\n\n"
+        "*Bot*\n"
+        "/info — detalhes e estado do bot\n"
+        "/model — modelo Claude dos convidados\n"
+        "/model `haiku|sonnet|opus` — troca (você usa o padrão do CLI)\n\n"
+        "*Sessão do Claude*\n"
+        "/reset — limpa a sua sessão (cada usuário tem a própria)\n\n"
+        "*Acesso*\n"
+        "/id — mostra seu ID do Telegram\n"
+        "/allow `<id>` — libera um convidado na hora (salva no .env)\n"
+        "/deny `<id>` — remove um convidado e apaga o contexto dele\n"
+        "/reboot — reinicia o bot\n"
+        "_Liberar convidado:_ a pessoa manda /id e te passa o número; você roda "
+        "`/allow <id>`. Convidados usam Claude Sonnet (mais barato), sem acesso a "
+        "arquivos/sistema, e toda mensagem deles chega aqui no seu chat.\n"
+        "_Outro master:_ adicione em `TELEGRAM_USER_ID` no `.env` e /reboot.\n\n"
+        "*Ajuda*\n"
+        "/ajuda — exemplos de mensagens\n"
+        "/help — esta lista",
+        parse_mode="Markdown",
+    )
+
+
+# Sem @auth de propósito: qualquer pessoa pode descobrir o próprio ID pra pedir
+# acesso. Não expõe nada além do id de quem chamou e não toca no sistema.
+async def cmd_id(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    u = update.effective_user
+    uname = f"@{u.username}" if u.username else "(sem @username)"
+    if is_master(u.id):
+        status = "👑 master (acesso total)"
+    elif is_guest(u.id):
+        status = "✅ convidado (acesso limitado)"
+    else:
+        status = "⛔ não autorizado"
+    await update.message.reply_text(
+        f"🆔 Seu ID: `{u.id}`\n"
+        f"Usuário: {uname}\n"
+        f"Status: {status}\n\n"
+        f"Pra ganhar acesso, envie esse número pro administrador do bot.",
+        parse_mode="Markdown",
+    )
+
+
+def _persist_env_var(key: str, value: str) -> None:
+    """Reescreve só a linha `key=...` no .env (cria se não existir)."""
+    line = f"{key}={value}\n"
+    try:
+        with open(ENV_FILE) as f:
+            lines = f.readlines()
+    except OSError:
+        lines = []
+    for i, ln in enumerate(lines):
+        if ln.lstrip().startswith(f"{key}="):
+            lines[i] = line
+            break
+    else:
+        if lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
+        lines.append(line)
+    with open(ENV_FILE, "w") as f:
+        f.writelines(lines)
+
+
+def _persist_guest_ids() -> None:
+    _persist_env_var("TELEGRAM_GUEST_IDS", ",".join(str(i) for i in sorted(GUEST_IDS)))
+
+
+@master_only
+async def cmd_allow(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not ctx.args:
+        await update.message.reply_text("Uso: /allow <id>  — ex: /allow 123456789")
+        return
+    raw = ctx.args[0].strip()
+    try:
+        guest_id = int(raw)
+    except ValueError:
+        await update.message.reply_text(f"⚠️ ID inválido: `{raw}`", parse_mode="Markdown")
+        return
+    if guest_id in MASTER_IDS:
+        await update.message.reply_text("👑 Esse ID já é master.")
+        return
+    if guest_id in GUEST_IDS:
+        await update.message.reply_text("✅ Esse ID já é convidado.")
+        return
+    # Aplica na hora (sem downtime) e persiste no .env pra sobreviver a restart.
+    GUEST_IDS.add(guest_id)
+    ALLOWED_USER_IDS.add(guest_id)
+    try:
+        _persist_guest_ids()
+    except OSError as e:
+        await update.message.reply_text(
+            f"⚠️ Liberei `{guest_id}` em memória, mas falhei ao salvar no .env ({e}). "
+            f"Use /reboot só depois de corrigir, senão a liberação some.",
+            parse_mode="Markdown",
+        )
+        return
+    await update.message.reply_text(
+        f"✅ Convidado `{guest_id}` liberado — já pode usar o bot agora.\n"
+        f"Salvo no `.env`, então persiste após reiniciar.",
+        parse_mode="Markdown",
+    )
+
+
+@master_only
+async def cmd_deny(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not ctx.args:
+        await update.message.reply_text("Uso: /deny <id>  — ex: /deny 123456789")
+        return
+    raw = ctx.args[0].strip()
+    try:
+        guest_id = int(raw)
+    except ValueError:
+        await update.message.reply_text(f"⚠️ ID inválido: `{raw}`", parse_mode="Markdown")
+        return
+    if guest_id in MASTER_IDS:
+        await update.message.reply_text(
+            "👑 Esse ID é master; não dá pra remover por aqui. "
+            "Edite `TELEGRAM_USER_ID` no `.env` e /reboot.",
+            parse_mode="Markdown",
+        )
+        return
+    if guest_id not in GUEST_IDS:
+        await update.message.reply_text("ℹ️ Esse ID não é um convidado.")
+        return
+    # Remove na hora (sem downtime) e persiste no .env.
+    GUEST_IDS.discard(guest_id)
+    ALLOWED_USER_IDS.discard(guest_id)
+    # Apaga o contexto do ex-convidado (sessão Claude + histórico Ollama).
+    _clear_session(guest_id)
+    if _ollama_history.pop(guest_id, None) is not None:
+        _save_ollama_history()
+    try:
+        _persist_guest_ids()
+    except OSError as e:
+        await update.message.reply_text(
+            f"⚠️ Removi `{guest_id}` da memória, mas falhei ao salvar no .env ({e}). "
+            f"Sem corrigir, ele volta no próximo restart.",
+            parse_mode="Markdown",
+        )
+        return
+    await update.message.reply_text(
+        f"🚫 Convidado `{guest_id}` removido — perdeu o acesso na hora.\n"
+        f"Contexto apagado e `.env` atualizado.",
+        parse_mode="Markdown",
+    )
+
+
+@master_only
+async def cmd_reboot(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("♻️ Reiniciando o bot... volto em alguns segundos.")
+    try:
+        # Timer transitório do systemd: sobrevive à morte deste processo.
+        subprocess.Popen(
+            ["systemd-run", "--user", "--on-active=1",
+             "systemctl", "--user", "restart", "telegram-bot"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except Exception as e:
+        await update.message.reply_text(f"⚠️ Falha ao agendar restart: {e}")
+
+
+@master_only
+async def cmd_restart(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    servico = " ".join(ctx.args) if ctx.args else ""
+    if not servico:
+        await update.message.reply_text("Uso: /restart <serviço>  — ex: /restart bazarr")
+        return
+    await update.message.chat.send_action(ChatAction.TYPING)
+    resp = await asyncio.to_thread(
+        claude_code,
+        f"Reinicia o container/serviço docker '{servico}' (docker compose restart "
+        f"{servico}) e confirma de forma concisa se subiu com ✅ ou falhou com ❌.",
+        update.effective_user.id,
+    )
+    await send_chunks(update, resp)
+
+
+@master_only
+async def cmd_model(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Troca o modelo Claude usado pelos CONVIDADOS. O master sempre usa o
+    modelo padrão do CLI (sem --model)."""
+    global GUEST_MODEL
+    novo = " ".join(ctx.args).strip().lower() if ctx.args else ""
+    if not novo:
+        await update.message.reply_text(
+            f"🤖 Modelo dos convidados: `{GUEST_MODEL}`\n"
+            f"Trocar: /model haiku · /model sonnet · /model opus\n"
+            f"_(o master sempre usa o modelo padrão do Claude CLI)_",
+            parse_mode="Markdown",
+        )
+        return
+    if novo not in GUEST_MODELS:
+        await update.message.reply_text(
+            f"⚠️ Modelo inválido: `{novo}`. Use: {', '.join(GUEST_MODELS)}.",
+            parse_mode="Markdown",
+        )
+        return
+    anterior, GUEST_MODEL = GUEST_MODEL, novo
+    try:
+        _persist_env_var("GUEST_MODEL", GUEST_MODEL)  # sobrevive a restart
+    except OSError as e:
+        await update.message.reply_text(
+            f"⚠️ Troquei pra `{GUEST_MODEL}` em memória, mas falhei ao salvar no .env ({e}). "
+            f"Volta pro anterior no próximo restart.",
+            parse_mode="Markdown",
+        )
+        return
+    await update.message.reply_text(
+        f"✅ Modelo dos convidados: `{anterior}` → `{GUEST_MODEL}`",
+        parse_mode="Markdown",
+    )
+
+
+def _fmt_uptime(seconds: int) -> str:
+    h, rem = divmod(seconds, 3600)
+    m, _ = divmod(rem, 60)
+    return f"{h}h {m}min" if h else f"{m}min"
+
+
+@master_only
+async def cmd_info(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    sessions = _load_sessions()
+    await update.message.reply_text(
+        f"👾 *{BOT_NAME}* — assistente do homelab\n\n"
+        f"*Modelos*\n"
+        f"• Local (Ollama): `{OLLAMA_MODEL}` → {EMOJI_LOCAL}\n"
+        f"• Convidado (Claude): `{GUEST_MODEL}` → {EMOJI_CLAUDE}\n"
+        f"• Master (Claude): padrão do CLI → {EMOJI_CLAUDE}\n\n"
+        f"*Acesso*\n"
+        f"• Masters: {len(MASTER_IDS)} · Convidados: {len(GUEST_IDS)}\n\n"
+        f"*Estado*\n"
+        f"• No ar há: {_fmt_uptime(int(time.time() - _START_TS))}\n"
+        f"• Sessões Claude ativas: {len(sessions)}\n"
+        f"• Memórias locais: {len(_ollama_history)}\n"
+        f"• Whisper: `{WHISPER_SIZE}` ({WHISPER_DEVICE})\n"
+        f"• Workspace: `{WORKSPACE}`",
+        parse_mode="Markdown",
+    )
+
+
+@master_only
+async def cmd_reset(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id
+    had_session = _clear_session(uid)
+    had_hist = _ollama_history.pop(uid, None) is not None
+    if had_hist:
+        _save_ollama_history()
+    if had_session or had_hist:
+        await update.message.reply_text("🧹 Seu contexto foi limpo (Claude + modelo local). A próxima mensagem começa do zero.")
+    else:
+        await update.message.reply_text("✅ Você já não tinha contexto ativo.")
+
+
+@auth
+async def handle_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    text = update.message.text or ""
+    guest = is_guest(update.effective_user.id)
+    if guest:
+        await notify_masters(ctx, update.effective_user, text)
+    await update.message.chat.send_action(ChatAction.TYPING)
+    await route_and_reply(update, text, guest=guest)
+
+
+@auth
+async def handle_voice(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    await update.message.chat.send_action(ChatAction.TYPING)
+
+    voice = update.message.voice or update.message.audio
+    if not voice:
+        return
+
+    tg_file = await ctx.bot.get_file(voice.file_id)
+
+    with tempfile.NamedTemporaryFile(suffix=".ogg", delete=False) as tmp:
+        tmp_path = tmp.name
+
+    try:
+        await tg_file.download_to_drive(tmp_path)
+        text = await asyncio.to_thread(transcribe_sync, tmp_path)
+    except Exception as e:
+        logger.error(f"Whisper error: {e}")
+        await update.message.reply_text(f"⚠️ Erro na transcrição: {e}")
+        return
+    finally:
+        os.unlink(tmp_path)
+
+    if not text:
+        await update.message.reply_text("⚠️ Não consegui transcrever o áudio.")
+        return
+
+    await update.message.reply_text(f"🎤 _{text}_", parse_mode="Markdown")
+    guest = is_guest(update.effective_user.id)
+    if guest:
+        await notify_masters(ctx, update.effective_user, f"🎤 {text}")
+    await update.message.chat.send_action(ChatAction.TYPING)
+    await route_and_reply(update, text, guest=guest)
+
+
+# ─── Main ────────────────────────────────────────────────────────────────────
+
+def load_whisper(size: str) -> WhisperModel:
+    """Tenta GPU (CUDA); cai para CPU se driver/libs indisponíveis.
+
+    Em GPUs Pascal (ex.: GTX 1050 Ti, CC 6.1) float16/int8_float16 não têm
+    compute eficiente; int8 (DP4A) é acelerado e cabe nos 4GB de VRAM.
+    Tentamos do mais rápido/moderno ao mais compatível antes de cair pra CPU.
+    """
+    global WHISPER_DEVICE
+    for compute_type in ("float16", "int8_float16", "int8", "float32"):
+        try:
+            model = WhisperModel(size, device="cuda", compute_type=compute_type)
+            logger.info(f"Whisper rodando na GPU (CUDA, {compute_type})")
+            WHISPER_DEVICE = f"GPU {compute_type}"
+            return model
+        except Exception as e:
+            logger.info(f"GPU com {compute_type} indisponível para Whisper ({e})")
+    logger.info("Caindo para CPU (int8)")
+    WHISPER_DEVICE = "CPU int8"
+    return WhisperModel(size, device="cpu", compute_type="int8")
+
+
+async def on_startup(app: Application):
+    global WHISPER_MODEL
+    _load_ollama_history()
+    # Menu padrão (convidados/não autorizados): só o mínimo.
+    guest_cmds = [
+        BotCommand("id",    "mostra seu ID do Telegram"),
+        BotCommand("help",  "ajuda"),
+    ]
+    # Menu completo só nos chats dos masters.
+    master_cmds = [
+        BotCommand("status",  "status dos containers"),
+        BotCommand("logs",    "logs de um serviço"),
+        BotCommand("restart", "reinicia um serviço"),
+        BotCommand("model",   "modelo dos convidados (haiku/sonnet)"),
+        BotCommand("info",    "detalhes do bot"),
+        BotCommand("reset",   "limpa sua sessão do Claude"),
+        BotCommand("allow",   "libera um convidado <id>"),
+        BotCommand("deny",    "remove um convidado <id>"),
+        BotCommand("reboot",  "reinicia o bot"),
+        BotCommand("id",      "mostra seu ID do Telegram"),
+        BotCommand("help",    "comandos de configuração"),
+        BotCommand("ajuda",   "exemplos de mensagens"),
+    ]
+    try:
+        await app.bot.set_my_commands(guest_cmds)
+        for mid in MASTER_IDS:
+            await app.bot.set_my_commands(master_cmds, scope=BotCommandScopeChat(chat_id=mid))
+    except Exception as e:
+        logger.warning(f"Falha ao registrar comandos: {e}")
+    logger.info(f"Carregando modelo Whisper ({WHISPER_SIZE})...")
+    WHISPER_MODEL = await asyncio.to_thread(load_whisper, WHISPER_SIZE)
+    logger.info("Verificando modelo Ollama...")
+    await ensure_model_pulled()
+    logger.info("Bot pronto")
+
+
+def main():
+    app = Application.builder().token(TELEGRAM_TOKEN).post_init(on_startup).build()
+
+    app.add_handler(CommandHandler("start",   cmd_start))
+    app.add_handler(CommandHandler("status",  cmd_status))
+    app.add_handler(CommandHandler("logs",    cmd_logs))
+    app.add_handler(CommandHandler("restart", cmd_restart))
+    app.add_handler(CommandHandler("model",   cmd_model))
+    app.add_handler(CommandHandler("info",    cmd_info))
+    app.add_handler(CommandHandler("reset",   cmd_reset))
+    app.add_handler(CommandHandler("allow",   cmd_allow))
+    app.add_handler(CommandHandler("deny",    cmd_deny))
+    app.add_handler(CommandHandler("reboot",  cmd_reboot))
+    app.add_handler(CommandHandler("help",    cmd_help))
+    app.add_handler(CommandHandler("ajuda",   cmd_ajuda))
+    app.add_handler(CommandHandler("id",      cmd_id))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+    app.add_handler(MessageHandler(filters.VOICE | filters.AUDIO, handle_voice))
+
+    logger.info(f"Bot iniciado | modelo={OLLAMA_MODEL} | autorizados={sorted(ALLOWED_USER_IDS) or 'NENHUM (bloqueado)'}")
+    app.run_polling(allowed_updates=Update.ALL_TYPES)
+
+
+if __name__ == "__main__":
+    main()

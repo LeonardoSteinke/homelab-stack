@@ -1,0 +1,41 @@
+# ─── Segredos / variáveis de ambiente ────────────────────────────────────────
+.env
+# (.env.example É versionado — é o template sem segredos)
+
+# ─── Configurações dos serviços (API keys, bancos, certificados, tokens) ──────
+# Ignora TUDO em config/ por padrão (segredos, bancos, TLS, tokens)...
+config/*
+# ...exceto os dois templates do homelab que NÃO têm segredo e definem o acesso
+# por nome (.lab): as rotas do reverse proxy e o wildcard DNS do Pi-hole.
+!config/nginx-proxy
+config/nginx-proxy/*
+!config/nginx-proxy/conf.d
+config/nginx-proxy/conf.d/*
+!config/nginx-proxy/conf.d/default.conf
+!config/pihole
+config/pihole/*
+!config/pihole/etc-dnsmasq.d
+config/pihole/etc-dnsmasq.d/*
+!config/pihole/etc-dnsmasq.d/02-lab.conf
+
+# ─── Dados de mídia e downloads (dezenas de GB) ──────────────────────────────
+media/
+downloads/
+nextcloud_data/
+
+# ─── Estado em runtime do bot (sessões + histórico de conversas) ─────────────
+.claude_bot_sessions.json
+.ollama_history.json
+
+# ─── Python / venv do bot ────────────────────────────────────────────────────
+bot/venv/
+__pycache__/
+*.pyc
+
+# ─── Diversos ────────────────────────────────────────────────────────────────
+*.log
+*.bak
+# Credenciais Cloudflare Tunnel: manter ~/.cloudflared/ fora do repo
+
+# Config local do Claude Code (pessoal, por máquina)
+.claude/settings.local.json

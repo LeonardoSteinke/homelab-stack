@@ -1,0 +1,308 @@
+networks:
+  media_net:
+    driver: bridge
+  nextcloud_net:
+    driver: bridge
+
+services:
+
+  # ─── GERENCIADOR DE INDEXADORES ──────────────────────────────────────────────
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr:latest
+    container_name: prowlarr
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    volumes:
+      - ./config/prowlarr:/config
+    ports:
+      - "9696:9696"
+    networks:
+      - media_net
+    restart: unless-stopped
+
+  # ─── FILMES ──────────────────────────────────────────────────────────────────
+  radarr:
+    image: lscr.io/linuxserver/radarr:latest
+    container_name: radarr
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    volumes:
+      - ./config/radarr:/config
+      - ./media/filmes:/movies
+      - ./downloads:/downloads
+    ports:
+      - "7878:7878"
+    networks:
+      - media_net
+    depends_on:
+      - prowlarr
+    restart: unless-stopped
+
+  # ─── SÉRIES ──────────────────────────────────────────────────────────────────
+  sonarr:
+    image: lscr.io/linuxserver/sonarr:latest
+    container_name: sonarr
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    volumes:
+      - ./config/sonarr:/config
+      - ./media/series:/tv
+      - ./downloads:/downloads
+    ports:
+      - "8989:8989"
+    networks:
+      - media_net
+    depends_on:
+      - prowlarr
+    restart: unless-stopped
+
+  # ─── MÚSICAS ─────────────────────────────────────────────────────────────────
+  lidarr:
+    image: lscr.io/linuxserver/lidarr:latest
+    container_name: lidarr
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    volumes:
+      - ./config/lidarr:/config
+      - ./media/musicas:/music
+      - ./downloads:/downloads
+    ports:
+      - "8686:8686"
+    networks:
+      - media_net
+    depends_on:
+      - prowlarr
+    restart: unless-stopped
+
+  # ─── LEGENDAS AUTOMÁTICAS ────────────────────────────────────────────────────
+  bazarr:
+    image: lscr.io/linuxserver/bazarr:latest
+    container_name: bazarr
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    volumes:
+      - ./config/bazarr:/config
+      - ./media/filmes:/movies
+      - ./media/series:/tv
+    ports:
+      - "6767:6767"
+    networks:
+      - media_net
+    depends_on:
+      - radarr
+      - sonarr
+    restart: unless-stopped
+
+  # ─── DOWNLOAD (TORRENT) ──────────────────────────────────────────────────────
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent:latest
+    container_name: qbittorrent
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      - WEBUI_PORT=8080
+    volumes:
+      - ./config/qbittorrent:/config
+      - ./downloads:/downloads
+    ports:
+      - "8080:8080"
+      - "6881:6881"
+      - "6881:6881/udp"
+    networks:
+      - media_net
+    restart: unless-stopped
+
+  # ─── MEDIA SERVER ────────────────────────────────────────────────────────────
+  jellyfin:
+    image: jellyfin/jellyfin:latest
+    container_name: jellyfin
+    user: "${PUID}:${PGID}"
+    group_add:
+      - "44"    # video — acesso ao /dev/dri/card*
+      - "992"   # render — acesso ao /dev/dri/renderD*
+    environment:
+      - TZ=${TZ}
+    volumes:
+      - ./config/jellyfin:/config
+      - ./media:/media
+    devices:
+      - /dev/dri:/dev/dri   # Intel VAAPI / QSV hardware transcoding
+    tmpfs:
+      - /cache
+    ports:
+      - "8096:8096"
+      - "8920:8920"
+      - "7359:7359/udp"
+    networks:
+      - media_net
+    restart: unless-stopped
+
+  # ─── PROXY REVERSO HTTPS ─────────────────────────────────────────────────────
+  nginx-proxy:
+    image: nginx:alpine
+    container_name: nginx-proxy
+    volumes:
+      - ./config/nginx-proxy/conf.d:/etc/nginx/conf.d:ro
+      - ./config/nginx-proxy/ssl:/etc/nginx/ssl:ro
+    ports:
+      - "80:80"
+      - "443:443"
+    networks:
+      - nextcloud_net
+      - media_net
+    restart: unless-stopped
+
+  # ─── BANCO DE DADOS (NEXTCLOUD) ─────────────────────────────────────────────
+  nextcloud_db:
+    image: mariadb:lts
+    container_name: nextcloud_db
+    environment:
+      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD}
+      - MYSQL_DATABASE=nextcloud
+      - MYSQL_USER=nextcloud
+      - MYSQL_PASSWORD=${MYSQL_PASSWORD}
+    volumes:
+      - ./config/nextcloud_db:/var/lib/mysql
+    networks:
+      - nextcloud_net
+    restart: unless-stopped
+
+  # ─── DRIVE SELF-HOSTED ───────────────────────────────────────────────────────
+  nextcloud:
+    image: nextcloud:latest
+    container_name: nextcloud
+    depends_on:
+      - nextcloud_db
+    environment:
+      - MYSQL_HOST=nextcloud_db
+      - MYSQL_DATABASE=nextcloud
+      - MYSQL_USER=nextcloud
+      - MYSQL_PASSWORD=${MYSQL_PASSWORD}
+      - NEXTCLOUD_ADMIN_USER=${NEXTCLOUD_ADMIN_USER}
+      - NEXTCLOUD_ADMIN_PASSWORD=${NEXTCLOUD_ADMIN_PASSWORD}
+      - NEXTCLOUD_TRUSTED_DOMAINS=localhost 192.168.0.11 192.168.0.14 nextcloud.lab
+    volumes:
+      - ./config/nextcloud:/var/www/html
+      - ./nextcloud_data:/var/www/html/data
+    ports:
+      - "8181:80"
+    networks:
+      - nextcloud_net
+    restart: unless-stopped
+
+  # ─── DNS COM BLOQUEIO DE ADS ─────────────────────────────────────────────────
+  pihole:
+    image: pihole/pihole:latest
+    container_name: pihole
+    environment:
+      - TZ=${TZ}
+      - WEBPASSWORD=${PIHOLE_PASSWORD}
+      # v6 ignora /etc/dnsmasq.d por padrão; isto religa (pros nomes *.lab do homelab).
+      - FTLCONF_misc_etc_dnsmasq_d=true
+      # Responde consultas vindas pela Tailscale (split DNS), não só da LAN local.
+      - FTLCONF_dns_listeningMode=ALL
+    volumes:
+      - ./config/pihole/etc-pihole:/etc/pihole
+      - ./config/pihole/etc-dnsmasq.d:/etc/dnsmasq.d
+    ports:
+      - "53:53/tcp"
+      - "53:53/udp"
+      - "8053:80"
+    cap_add:
+      - NET_ADMIN
+    networks:
+      - media_net
+    restart: unless-stopped
+
+  # ─── PLEX MEDIA SERVER ───────────────────────────────────────────────────────
+  plex:
+    image: plexinc/pms-docker:latest
+    container_name: plex
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      - PLEX_CLAIM=${PLEX_CLAIM:-}
+    volumes:
+      - ./config/plex:/config
+      - ./media:/media
+    tmpfs:
+      - /transcode
+    ports:
+      - "32400:32400"
+    networks:
+      - media_net
+    restart: unless-stopped
+
+  # ─── DASHBOARD VISUAL ────────────────────────────────────────────────────────
+  homarr:
+    image: ghcr.io/ajnart/homarr:latest
+    container_name: homarr
+    environment:
+      # Está em 2 redes Docker; sem isto o Next.js liga só num IP e o nginx-proxy
+      # (que conecta pela outra rede) toma 502. 0.0.0.0 = escuta em todas.
+      - HOSTNAME=0.0.0.0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./config/homarr/configs:/app/data/configs
+      - ./config/homarr/icons:/app/public/icons
+      - ./config/homarr/data:/data
+    ports:
+      - "7575:7575"
+    networks:
+      - media_net
+      - nextcloud_net
+    restart: unless-stopped
+
+  # ─── ACESSO EXTERNO SEGURO (Cloudflare Tunnel) ───────────────────────────────
+  # Gere o token em: dash.cloudflare.com → Zero Trust → Networks → Tunnels
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: cloudflared
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}
+    networks:
+      - media_net
+      - nextcloud_net
+    restart: unless-stopped
+
+  # ─── GERENCIADOR VISUAL DE CONTAINERS ────────────────────────────────────────
+  portainer:
+    image: portainer/portainer-ce:latest
+    container_name: portainer
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./config/portainer:/data
+    ports:
+      - "9000:9000"
+    networks:
+      - media_net
+    restart: unless-stopped
+
+  # ─── LLM LOCAL (usado pelo bot Telegram rodando no host) ────────────────────
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ollama
+    runtime: nvidia
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=compute,utility
+    volumes:
+      - ./config/ollama:/root/.ollama
+    ports:
+      - "11434:11434"
+    networks:
+      - media_net
+    restart: unless-stopped
