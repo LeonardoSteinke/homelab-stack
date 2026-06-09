@@ -115,6 +115,10 @@ _ollama_history: dict[int, list] = {}
 OLLAMA_HISTORY_MAX  = 40    # ~20 trocas (par user+assistant)
 OLLAMA_NUM_CTX      = 8192  # janela do modelo, pra caber e usar o histórico
 
+# Limite de turnos por sessão Claude: ao atingir, a próxima conversa começa do
+# zero. Evita que sessões longas acumulem custo crescente por turno.
+MAX_SESSION_TURNS = int(os.environ.get("MAX_SESSION_TURNS", "8"))
+
 # ─── Roteamento: palavras-chave que indicam tarefa do homelab ────────────────
 
 # Roteador: o modelo local PENSA antes de decidir quem responde.
@@ -269,15 +273,21 @@ def _save_sessions(d: dict) -> None:
         logger.warning(f"Não consegui salvar sessões: {e}")
 
 
-def _get_session(uid: int) -> str | None:
-    return _load_sessions().get(str(uid))
+def _get_session(uid: int) -> tuple[str | None, int]:
+    """Retorna (session_id, turns). Compatível com formato antigo (só string)."""
+    data = _load_sessions().get(str(uid))
+    if data is None:
+        return None, 0
+    if isinstance(data, str):
+        return data, 0
+    return data.get("id"), data.get("turns", 0)
 
 
-def _set_session(uid: int, sid: str) -> None:
+def _set_session(uid: int, sid: str, turns: int) -> None:
     if not sid:
         return
     d = _load_sessions()
-    d[str(uid)] = sid
+    d[str(uid)] = {"id": sid, "turns": turns}
     _save_sessions(d)
 
 
@@ -338,19 +348,34 @@ def _extract_claude(result: subprocess.CompletedProcess) -> tuple[str, str | Non
         return (result.stdout or result.stderr or "").strip(), None
 
 
-def claude_code(message: str, uid: int, guest: bool = False) -> str:
+def claude_code(message: str, uid: int, guest: bool = False,
+                fresh: bool = False) -> str:
+    """Chama o Claude CLI.
+
+    fresh=True: sessão efêmera — não retoma histórico, não persiste o resultado.
+    Usar em comandos one-shot (/restart, /logs, /status) que não precisam de
+    contexto de turnos anteriores. Evita acúmulo de custo por sessão longa.
+    """
     try:
         with _session_lock:
-            session_id = _get_session(uid)
-            result = _run_claude(message, session_id, guest=guest)
+            session_id, turns = _get_session(uid)
+
+            # Auto-reset quando sessão ficou longa demais.
+            if not fresh and session_id and turns >= MAX_SESSION_TURNS:
+                logger.info(f"Auto-reset sessão Claude p/ uid={uid} após {turns} turnos.")
+                session_id, turns = None, 0
+
+            effective_sid = None if fresh else session_id
+            result = _run_claude(message, effective_sid, guest=guest)
             # Sessão anterior sumiu/expirou → recomeça do zero, sem id.
-            if result.returncode != 0 and session_id:
+            if result.returncode != 0 and effective_sid:
                 logger.info(f"Sessão Claude inválida p/ {uid}; iniciando nova.")
                 result = _run_claude(message, None, guest=guest)
+                turns = 0
             # resume mantém o mesmo id; se a versão forkar, seguimos o novo.
             text, new_sid = _extract_claude(result)
-            if new_sid:
-                _set_session(uid, new_sid)
+            if not fresh and new_sid:
+                _set_session(uid, new_sid, turns + 1)
 
         return text if text else "Claude não retornou saída."
     except FileNotFoundError:
@@ -483,6 +508,7 @@ async def cmd_status(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         "Mostra o status de todos os containers docker de forma concisa. "
         "Usa emojis ✅ para rodando e ❌ para parado.",
         update.effective_user.id,
+        fresh=True,
     )
     await send_chunks(update, resp)
 
@@ -499,6 +525,7 @@ async def cmd_logs(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         f"Mostra as últimas 30 linhas de log do serviço '{servico}' e identifica "
         f"se há algum erro ou problema.",
         update.effective_user.id,
+        fresh=True,
     )
     await send_chunks(update, resp)
 
@@ -711,6 +738,7 @@ async def cmd_restart(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         f"Reinicia o container/serviço docker '{servico}' (docker compose restart "
         f"{servico}) e confirma de forma concisa se subiu com ✅ ou falhou com ❌.",
         update.effective_user.id,
+        fresh=True,
     )
     await send_chunks(update, resp)
 
@@ -760,6 +788,12 @@ def _fmt_uptime(seconds: int) -> str:
 @master_only
 async def cmd_info(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     sessions = _load_sessions()
+    session_count = len(sessions)
+    turns_info = []
+    for uid_str, v in sessions.items():
+        t = v.get("turns", 0) if isinstance(v, dict) else 0
+        turns_info.append(f"`{uid_str}`:{t}/{MAX_SESSION_TURNS}")
+    turns_str = " · ".join(turns_info) if turns_info else "nenhuma"
     await update.message.reply_text(
         f"👾 *{BOT_NAME}* — assistente do homelab\n\n"
         f"*Modelos*\n"
@@ -770,7 +804,8 @@ async def cmd_info(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         f"• Masters: {len(MASTER_IDS)} · Convidados: {len(GUEST_IDS)}\n\n"
         f"*Estado*\n"
         f"• No ar há: {_fmt_uptime(int(time.time() - _START_TS))}\n"
-        f"• Sessões Claude ativas: {len(sessions)}\n"
+        f"• Sessões Claude: {session_count} ({turns_str})\n"
+        f"• Reset automático: a cada {MAX_SESSION_TURNS} turnos\n"
         f"• Memórias locais: {len(_ollama_history)}\n"
         f"• Whisper: `{WHISPER_SIZE}` ({WHISPER_DEVICE})\n"
         f"• Workspace: `{WORKSPACE}`",
