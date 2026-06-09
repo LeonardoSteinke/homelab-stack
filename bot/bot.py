@@ -8,7 +8,7 @@ Roteamento:
   - Mensagens gerais                → Ollama (modelo local, rápido)
   - Mensagens de voz                → Whisper (transcrição) → roteamento normal
 """
-import asyncio, json, logging, os, subprocess, tempfile, threading, time, uuid
+import asyncio, json, logging, os, re, subprocess, tempfile, threading, time, uuid
 from telegram import Update, BotCommand, BotCommandScopeChat
 from telegram.constants import ChatAction
 from telegram.ext import (
@@ -59,6 +59,10 @@ def is_guest(uid: int) -> bool:
     return uid in GUEST_IDS
 OLLAMA_MODEL    = os.environ.get("OLLAMA_MODEL", "qwen2.5:3b")
 OLLAMA_URL      = os.environ.get("OLLAMA_URL", "http://localhost:11434")
+# OLLAMA_THINK=true habilita thinking mode do qwen3 nas respostas de chat.
+# O raciocínio interno é removido antes de exibir — usuário vê só a resposta.
+# Deixa as respostas mais inteligentes ao custo de ~5-15s a mais de latência.
+OLLAMA_THINK    = os.environ.get("OLLAMA_THINK", "false").lower() == "true"
 WORKSPACE       = os.environ.get("WORKSPACE", "/home/usuario/workspace/Media_Server")
 WHISPER_SIZE    = os.environ.get("WHISPER_MODEL", "small")
 WHISPER_MODEL   = None
@@ -177,6 +181,7 @@ async def needs_claude(text: str) -> bool:
                         {"role": "user", "content": text},
                     ],
                     "stream": False,
+                    "think": False,
                     "options": {"num_predict": 5, "temperature": 0},
                 },
             )
@@ -230,6 +235,13 @@ def _save_ollama_history() -> None:
         logger.warning(f"Não consegui salvar histórico do Ollama: {e}")
 
 
+_THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
+
+def _strip_thinking(text: str) -> str:
+    """Remove blocos <think>...</think> que qwen3 emite quando think=true."""
+    return _THINK_RE.sub("", text).strip()
+
+
 async def ollama_chat(message: str, uid: int) -> str:
     hist = _ollama_history.get(uid, [])
     messages = ([{"role": "system", "content": MARVIN_IDENTITY}]
@@ -239,6 +251,7 @@ async def ollama_chat(message: str, uid: int) -> str:
             resp = await client.post(
                 f"{OLLAMA_URL}/api/chat",
                 json={"model": OLLAMA_MODEL, "messages": messages, "stream": False,
+                      "think": OLLAMA_THINK,
                       "options": {"num_ctx": OLLAMA_NUM_CTX}},
             )
             resp.raise_for_status()
@@ -248,6 +261,8 @@ async def ollama_chat(message: str, uid: int) -> str:
         except Exception as e:
             logger.error(f"Ollama error: {e}")
             return f"⚠️ Erro no modelo local: {e}"
+    # Remove raciocínio interno do qwen3 (<think>...</think>) antes de exibir.
+    reply = _strip_thinking(reply)
     # Guarda o turno (só em sucesso), corta às últimas trocas e persiste em disco.
     hist = hist + [{"role": "user", "content": message},
                    {"role": "assistant", "content": reply}]
