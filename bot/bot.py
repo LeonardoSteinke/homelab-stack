@@ -183,7 +183,7 @@ async def needs_claude(text: str) -> bool:
     if force_claude(text):
         return True
     try:
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with httpx.AsyncClient(timeout=60) as client:
             resp = await client.post(
                 f"{OLLAMA_URL}/api/chat",
                 json={
@@ -257,7 +257,7 @@ async def ollama_chat(message: str, uid: int) -> str:
     hist = _ollama_history.get(uid, [])
     messages = ([{"role": "system", "content": MARVIN_IDENTITY}]
                 + hist + [{"role": "user", "content": message}])
-    async with httpx.AsyncClient(timeout=120) as client:
+    async with httpx.AsyncClient(timeout=180) as client:
         try:
             resp = await client.post(
                 f"{OLLAMA_URL}/api/chat",
@@ -265,14 +265,14 @@ async def ollama_chat(message: str, uid: int) -> str:
                       "options": {"num_ctx": OLLAMA_NUM_CTX}},
             )
             resp.raise_for_status()
-            reply = resp.json()["message"]["content"]
+            raw = resp.json()["message"]
+            # Ollama 0.30.6+ separa thinking em message.thinking; content é a resposta.
+            reply = _strip_thinking(raw.get("content") or raw.get("thinking") or "")
         except httpx.ConnectError:
             return "⚠️ Ollama não está acessível. Verifique se o container está rodando."
         except Exception as e:
-            logger.error(f"Ollama error: {e}")
+            logger.error(f"Ollama error [{type(e).__name__}]: {e}")
             return f"⚠️ Erro no modelo local: {e}"
-    # Remove raciocínio interno do qwen3 (<think>...</think>) antes de exibir.
-    reply = _strip_thinking(reply)
     # Guarda o turno (só em sucesso), corta às últimas trocas e persiste em disco.
     hist = hist + [{"role": "user", "content": message},
                    {"role": "assistant", "content": reply}]
@@ -599,8 +599,11 @@ _CANNOT_MARKERS = (
 
 
 def _cannot_answer(resp: str) -> bool:
-    if not resp or resp.strip().startswith("⚠️"):
+    if not resp:
         return True
+    # Erro explícito do Ollama (⚠️) → mostra ao usuário, não escala pro Claude.
+    if resp.strip().startswith("⚠️"):
+        return False
     low = resp.lower()
     return any(m in low for m in _CANNOT_MARKERS)
 
