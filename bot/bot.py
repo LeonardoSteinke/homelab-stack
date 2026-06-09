@@ -71,9 +71,10 @@ _START_TS       = time.time()    # pra calcular uptime no /info
 
 # Sessão do Claude por usuário: cada um mantém o próprio contexto entre chamadas.
 # Mapa {str(uid): session_id} persistido em JSON; cada chamada resume a do usuário.
-SESSIONS_FILE   = os.path.join(WORKSPACE, ".claude_bot_sessions.json")
-ENV_FILE        = os.path.join(WORKSPACE, ".env")
-_session_lock   = threading.Lock()  # serializa chamadas (1 turno por vez)
+SESSIONS_FILE        = os.path.join(WORKSPACE, ".claude_bot_sessions.json")
+ENV_FILE             = os.path.join(WORKSPACE, ".env")
+_session_lock        = threading.Lock()   # usado pelo caminho síncrono (fresh)
+_async_session_lock  = asyncio.Lock()     # usado pelo caminho de streaming
 
 # Prefixo das respostas: emoji indica quem respondeu (sem citar o modelo).
 EMOJI_CLAUDE    = "👾"   # respondido pelo Claude CLI
@@ -119,9 +120,11 @@ _ollama_history: dict[int, list] = {}
 OLLAMA_HISTORY_MAX  = 40    # ~20 trocas (par user+assistant)
 OLLAMA_NUM_CTX      = 8192  # janela do modelo, pra caber e usar o histórico
 
-# Limite de turnos por sessão Claude: ao atingir, a próxima conversa começa do
-# zero. Evita que sessões longas acumulem custo crescente por turno.
+# Limite de turnos por sessão Claude: ao atingir, roda /compact para resumir o
+# contexto e continuar — em vez de resetar, preserva a continuidade.
 MAX_SESSION_TURNS = int(os.environ.get("MAX_SESSION_TURNS", "8"))
+# Timeout total do Claude (segundos). Tarefas longas no homelab podem demorar.
+CLAUDE_TIMEOUT    = int(os.environ.get("CLAUDE_TIMEOUT", "600"))
 
 # ─── Roteamento: palavras-chave que indicam tarefa do homelab ────────────────
 
@@ -336,11 +339,10 @@ GUEST_SYSTEM = (
 )
 
 
-def _run_claude(message: str, session_id: str | None,
-                guest: bool = False) -> subprocess.CompletedProcess:
-    """Cada usuário resume a própria sessão. Master: acesso total. Convidado:
-    Sonnet + sem ferramentas de sistema (não edita arquivos nem lê segredos)."""
-    cmd = ["claude", "-p", message, "--output-format", "json"]
+def _build_claude_cmd(message: str, session_id: str | None,
+                      guest: bool, stream: bool = False) -> list[str]:
+    fmt = "stream-json" if stream else "json"
+    cmd = ["claude", "-p", message, "--output-format", fmt]
     if guest:
         cmd += ["--model", GUEST_MODEL,
                 "--allowedTools", *GUEST_ALLOWED,
@@ -350,8 +352,7 @@ def _run_claude(message: str, session_id: str | None,
         cmd += ["--dangerously-skip-permissions",
                 "--append-system-prompt", MARVIN_IDENTITY]
     cmd += ["--resume", session_id] if session_id else ["--session-id", str(uuid.uuid4())]
-    return subprocess.run(cmd, capture_output=True, text=True,
-                          cwd=WORKSPACE, timeout=180)
+    return cmd
 
 
 def _extract_claude(result: subprocess.CompletedProcess) -> tuple[str, str | None]:
@@ -365,40 +366,166 @@ def _extract_claude(result: subprocess.CompletedProcess) -> tuple[str, str | Non
 
 def claude_code(message: str, uid: int, guest: bool = False,
                 fresh: bool = False) -> str:
-    """Chama o Claude CLI.
-
-    fresh=True: sessão efêmera — não retoma histórico, não persiste o resultado.
-    Usar em comandos one-shot (/restart, /logs, /status) que não precisam de
-    contexto de turnos anteriores. Evita acúmulo de custo por sessão longa.
-    """
+    """Chamada síncrona para comandos one-shot (fresh=True): sem sessão, sem histórico."""
     try:
-        with _session_lock:
-            session_id, turns = _get_session(uid)
-
-            # Auto-reset quando sessão ficou longa demais.
-            if not fresh and session_id and turns >= MAX_SESSION_TURNS:
-                logger.info(f"Auto-reset sessão Claude p/ uid={uid} após {turns} turnos.")
-                session_id, turns = None, 0
-
-            effective_sid = None if fresh else session_id
-            result = _run_claude(message, effective_sid, guest=guest)
-            # Sessão anterior sumiu/expirou → recomeça do zero, sem id.
-            if result.returncode != 0 and effective_sid:
-                logger.info(f"Sessão Claude inválida p/ {uid}; iniciando nova.")
-                result = _run_claude(message, None, guest=guest)
-                turns = 0
-            # resume mantém o mesmo id; se a versão forkar, seguimos o novo.
-            text, new_sid = _extract_claude(result)
-            if not fresh and new_sid:
-                _set_session(uid, new_sid, turns + 1)
-
-        return text if text else "Claude não retornou saída."
+        cmd = _build_claude_cmd(message, None, guest, stream=False)
+        result = subprocess.run(cmd, capture_output=True, text=True,
+                                cwd=WORKSPACE, timeout=CLAUDE_TIMEOUT)
+        text, _ = _extract_claude(result)
+        return text or "Claude não retornou saída."
     except FileNotFoundError:
         return "⚠️ `claude` CLI não encontrado. Execute: sudo npm install -g @anthropic-ai/claude-code"
     except subprocess.TimeoutExpired:
-        return "⏱️ Timeout: Claude demorou mais de 3 minutos."
+        return f"⏱️ Timeout: Claude demorou mais de {CLAUDE_TIMEOUT // 60} minutos."
     except Exception as e:
         return f"⚠️ Erro ao chamar Claude Code: {e}"
+
+
+def _compact_session(session_id: str) -> str | None:
+    """Compacta o histórico da sessão via /compact para reduzir tokens.
+    Retorna o novo (ou mesmo) session_id, ou None se falhar."""
+    try:
+        result = subprocess.run(
+            ["claude", "-p", "/compact", "--resume", session_id,
+             "--output-format", "json", "--dangerously-skip-permissions"],
+            capture_output=True, text=True, cwd=WORKSPACE, timeout=60,
+        )
+        if result.returncode == 0:
+            data = json.loads(result.stdout or "{}")
+            new_sid = data.get("session_id") or session_id
+            logger.info(f"Sessão {session_id[:8]} compactada → {new_sid[:8]}")
+            return new_sid
+    except Exception as e:
+        logger.warning(f"Compact falhou: {e}")
+    return None
+
+
+_TOOL_ICON = {
+    "Bash": "🔧", "Read": "📂", "Write": "✏️", "Edit": "✏️",
+    "WebSearch": "🔍", "WebFetch": "🌐",
+}
+
+
+def _marvin_tool_msg(tool_name: str, tool_input: dict) -> str:
+    """Linha de progresso com personalidade Marvin para cada ferramenta chamada."""
+    icon = _TOOL_ICON.get(tool_name, "⚙️")
+    if tool_name == "Bash":
+        cmd = (tool_input.get("command") or "").strip()[:80]
+        return f"{icon} `{cmd}`" if cmd else f"{icon} _rodando algo no terminal..._"
+    if tool_name in ("Read", "Write", "Edit"):
+        path = (tool_input.get("file_path") or "").rsplit("/", 1)[-1]
+        return f"{icon} `{path or '...'}`"
+    if tool_name == "WebSearch":
+        q = (tool_input.get("query") or "")[:50]
+        return f"{icon} `{q}`"
+    if tool_name == "WebFetch":
+        url = (tool_input.get("url") or "")[:60]
+        return f"{icon} `{url}`"
+    return f"{icon} `{tool_name}`"
+
+
+async def _run_streaming(message: str, session_id: str | None,
+                         update, guest: bool) -> tuple[str, str | None]:
+    """Executa o Claude em modo stream-json e atualiza o Telegram ao vivo."""
+    cmd = _build_claude_cmd(message, session_id, guest, stream=True)
+    thinking_msg = None
+    final_text = ""
+    new_sid = None
+    last_edit = 0.0
+    tool_lines: list[str] = []
+
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            cwd=WORKSPACE,
+        )
+        thinking_msg = await update.message.reply_text(
+            "⚙️ _Deixa eu ver isso..._", parse_mode="Markdown",
+        )
+
+        async def _consume():
+            nonlocal final_text, new_sid, last_edit
+            async for raw in proc.stdout:
+                line = raw.decode().strip()
+                if not line:
+                    continue
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                etype = event.get("type")
+                if etype == "assistant":
+                    for block in event.get("message", {}).get("content", []):
+                        if block.get("type") != "tool_use":
+                            continue
+                        tool_lines.append(
+                            _marvin_tool_msg(block["name"], block.get("input", {}))
+                        )
+                        now = asyncio.get_event_loop().time()
+                        if thinking_msg and now - last_edit >= 1.5:
+                            body = "\n".join(tool_lines[-4:])
+                            try:
+                                await thinking_msg.edit_text(
+                                    f"⚙️ _Deixa eu ver isso..._\n{body}",
+                                    parse_mode="Markdown",
+                                )
+                                last_edit = now
+                            except Exception:
+                                pass
+                elif etype == "result":
+                    final_text = event.get("result", "")
+                    new_sid = event.get("session_id")
+
+        await asyncio.wait_for(_consume(), timeout=CLAUDE_TIMEOUT)
+        await proc.wait()
+
+    except asyncio.TimeoutError:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+        return f"⏱️ Timeout: Claude demorou mais de {CLAUDE_TIMEOUT // 60} minutos.", None
+    except Exception as e:
+        logger.error(f"Erro no streaming Claude: {e}")
+        return f"⚠️ Erro ao chamar Claude: {e}", None
+    finally:
+        if thinking_msg:
+            try:
+                await thinking_msg.delete()
+            except Exception:
+                pass
+
+    return final_text, new_sid
+
+
+async def claude_code_stream(message: str, uid: int, update,
+                             guest: bool = False) -> str:
+    """Chama Claude com streaming e gerencia a sessão do usuário.
+    Ao atingir MAX_SESSION_TURNS, compacta em vez de resetar."""
+    async with _async_session_lock:
+        session_id, turns = _get_session(uid)
+
+        if session_id and turns >= MAX_SESSION_TURNS:
+            logger.info(f"Compactando sessão uid={uid} após {turns} turnos.")
+            new_sid = await asyncio.to_thread(_compact_session, session_id)
+            if new_sid:
+                session_id, turns = new_sid, 0
+            else:
+                logger.info(f"Compact falhou; resetando sessão uid={uid}.")
+                session_id, turns = None, 0
+
+        text, new_sid = await _run_streaming(message, session_id, update, guest)
+
+        # Sessão inválida/expirada → retry sem ela
+        if not text and session_id:
+            logger.info(f"Streaming falhou c/ sessão; tentando sem, uid={uid}.")
+            text, new_sid = await _run_streaming(message, None, update, guest)
+            turns = 0
+
+        if new_sid:
+            _set_session(uid, new_sid, turns + 1)
+
+        return text or "Claude não retornou saída."
 
 
 # ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -475,7 +602,7 @@ async def route_and_reply(update: Update, text: str, guest: bool = False):
     uid = update.effective_user.id
     if await needs_claude(text):
         logger.info(f"→ Claude{' (convidado)' if guest else ''} | {text[:80]}")
-        resp = await asyncio.to_thread(claude_code, text, uid, guest)
+        resp = await claude_code_stream(text, uid, update, guest)
         emoji = EMOJI_CLAUDE
     else:
         logger.info(f"→ Ollama | {text[:80]}")
@@ -483,7 +610,7 @@ async def route_and_reply(update: Update, text: str, guest: bool = False):
         # Modelo local não soube? Escala pro Claude (que tem web/ferramentas).
         if _cannot_answer(resp):
             logger.info(f"↑ Local não soube; escalando pro Claude | {text[:60]}")
-            resp = await asyncio.to_thread(claude_code, text, uid, guest)
+            resp = await claude_code_stream(text, uid, update, guest)
             emoji = EMOJI_CLAUDE
         else:
             emoji = EMOJI_LOCAL
