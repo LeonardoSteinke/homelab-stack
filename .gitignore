@@ -32,6 +32,9 @@ bot/venv/
 __pycache__/
 *.pyc
 
+# ─── Ollama modelfiles locais (referenciam blobs por path absoluto) ──────────
+*.modelfile
+
 # ─── Diversos ────────────────────────────────────────────────────────────────
 *.log
 *.bak

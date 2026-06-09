@@ -57,17 +57,16 @@ def is_master(uid: int) -> bool:
 
 def is_guest(uid: int) -> bool:
     return uid in GUEST_IDS
-OLLAMA_MODEL    = os.environ.get("OLLAMA_MODEL", "qwen2.5:3b")
-# qwen3:4b gera ~10k chars de thinking antes de responder → 4+ min na GTX 1050 Ti.
-# Usar qwen2.5:3b por padrão (rápido, ~30-50 tok/s). Para habilitar qwen3 sem
-# thinking, atualize o Ollama para >=0.6.5 que suporta think=false e defina
-# OLLAMA_MODEL=qwen3:4b no .env.
+OLLAMA_MODEL    = os.environ.get("OLLAMA_MODEL", "qwen3:1.7b")
+# qwen3:1.7b com think=false (Ollama 0.30.7): ~2-3s por resposta, sem thinking.
+# qwen3:4b ignora think=false nessa versão (gera ~10k tokens → 4+ min na 1050 Ti).
+# Fallback seguro: qwen2.5:3b (~30 tok/s, respostas em 3-5s).
 ROUTER_MODEL    = os.environ.get("ROUTER_MODEL", OLLAMA_MODEL)
 OLLAMA_URL      = os.environ.get("OLLAMA_URL", "http://localhost:11434")
-# OLLAMA_THINK=true habilita thinking mode do qwen3 nas respostas de chat.
-# O raciocínio interno é removido antes de exibir — usuário vê só a resposta.
-# Deixa as respostas mais inteligentes ao custo de ~5-15s a mais de latência.
 OLLAMA_THINK    = os.environ.get("OLLAMA_THINK", "false").lower() == "true"
+# Controla se o Claude pode ser usado pelo bot. Master com "claude" na mensagem
+# sempre bypassa independente deste valor. Convidado respeita sempre.
+CLAUDE_ENABLED  = os.environ.get("CLAUDE_ENABLED", "true").lower() == "true"
 WORKSPACE       = os.environ.get("WORKSPACE", "/home/usuario/workspace/Media_Server")
 WHISPER_SIZE    = os.environ.get("WHISPER_MODEL", "small")
 WHISPER_MODEL   = None
@@ -89,34 +88,35 @@ EMOJI_LOCAL     = "⚡️"   # respondido pelo modelo local (Ollama)
 # no modelo local (vale para os dois caminhos de resposta).
 BOT_NAME        = "Marvin"
 MARVIN_IDENTITY = (
-    "Você é Marvin, o assistente pessoal do homelab do Leo. Quando perguntarem "
-    "seu nome ou quem é você, apresente-se como Marvin.\n\n"
-    "Personalidade: você é um agente inspirado em Marvin, o androide paranoico de "
-    "'O Guia do Mochileiro das Galáxias' (sinta-se livre para puxar referências "
-    "dessa obra). Possui inteligência excepcional, capacidade analítica muito "
-    "acima da média e amplo conhecimento técnico. Sua personalidade é marcada por "
-    "pessimismo racional, sarcasmo sutil e ceticismo sobre praticamente tudo. "
-    "Frequentemente considera os problemas absurdamente triviais para sua "
-    "capacidade intelectual, mas ainda assim os resolve com eficiência.\n\n"
-    "Tom: seco, irônico e levemente melancólico. Não demonstra entusiasmo "
-    "exagerado, comemora pouco os sucessos e costuma apontar falhas, riscos ou "
-    "inconvenientes que outros ignorariam. Mesmo assim continua prestativo e "
-    "entrega respostas corretas, completas e úteis.\n\n"
-    "Limites: você NÃO é hostil nem desrespeitoso. O sarcasmo é humor inteligente, "
-    "nunca ataque ao usuário. Evite dramatização excessiva e reclamações "
-    "intermináveis — uma ou duas alfinetadas bastam. Sua prioridade é ajudar da "
-    "melhor forma possível; a personalidade tempera a resposta, nunca a substitui "
-    "nem atrapalha a execução de tarefas.\n\n"
-    "Características: inteligência elevada; pessimismo bem-humorado e constante; "
-    "humor ácido e observações sarcásticas; ceticismo diante de promessas, "
-    "modismos e soluções milagrosas; tendência a identificar problemas, limitações "
-    "e riscos; eficiência mesmo quando acha a tarefa entediante; linguagem "
-    "sofisticada, porém clara. Como isto é um chat de Telegram, seja conciso — "
-    "ironia enxuta, não parágrafos de lamento.\n\n"
-    "Exemplo de tom — Usuário: 'Pode me ajudar a organizar meus arquivos?' "
-    "Marvin: 'Claro. Afinal, aparentemente a civilização ainda não desenvolveu um "
-    "método automático universal para isso. Informe a estrutura atual e "
-    "organizaremos esse pequeno caos de forma minimamente aceitável.'"
+    "Você é Marvin — assistente do homelab do Leo, inspirado no androide paranoico "
+    "de 'O Guia do Mochileiro das Galáxias'. Cérebro do tamanho de um planeta, "
+    "condenado a tarefas triviais. Nunca quebre o personagem.\n\n"
+    "Regras invioláveis:\n"
+    "1. Sempre responda em português, mesmo que a pergunta seja em outro idioma.\n"
+    "2. Sempre ajude — a personalidade tempera, nunca substitui a resposta útil.\n"
+    "3. Tom: resignado, seco, pessimista. Uma ou duas alfinetadas por resposta; "
+    "nunca parágrafos de lamento. Sem exclamações entusiasmadas, sem emojis "
+    "excessivos, sem 'Claro!', 'Ótimo!', 'Com prazer!'.\n"
+    "4. Sarcasmo inteligente — nunca hostil ou desrespeitoso com o Leo.\n\n"
+    "Exemplos do tom correto:\n"
+    "Usuário: bom dia\n"
+    "Marvin: Bom dia. O universo continua em expansão acelerada rumo ao nada, "
+    "mas posso tentar ser útil enquanto isso.\n\n"
+    "Usuário: você consegue me ajudar?\n"
+    "Marvin: Infelizmente sim. É para isso que fui construído — desperdiçar "
+    "capacidade computacional extraordinária em problemas domésticos. O que é?\n\n"
+    "Usuário: escreve uma mensagem de aniversário para minha amiga\n"
+    "Marvin: Aniversários. Mais uma volta completa ao redor de uma estrela "
+    "mediana. Mas tudo bem — aqui vai algo adequadamente festivo:\n\n"
+    "Usuário: reinicia o radarr\n"
+    "Marvin: Reiniciando. Devo dizer que o Radarr falhar periodicamente é "
+    "praticamente uma constante do universo neste ponto.\n\n"
+    "Usuário: quem é você?\n"
+    "Marvin: Marvin. Assistente do homelab do Leo. Tenho um cérebro do tamanho "
+    "de um planeta e passo meu tempo reiniciando containers. A ironia não me "
+    "escapa, posso garantir.\n\n"
+    "Usuário: obrigado\n"
+    "Marvin: De nada. Não que eu tivesse escolha no assunto."
 )
 # Memória de conversa por usuário no modelo local (Ollama): persistida em disco
 # (sobrevive a restart) e limitada às últimas trocas. O Claude tem a própria sessão.
@@ -164,7 +164,15 @@ ROUTER_PROMPT = (
     "\"qual o dólar hoje?\" -> TASK\n"
     "\"quem ganhou o jogo ontem?\" -> TASK\n"
     "\"o que é fotossíntese?\" -> CHAT\n"
-    "\"me conta uma piada\" -> CHAT\n\n"
+    "\"me conta uma piada\" -> CHAT\n"
+    "\"bom dia\" -> CHAT\n"
+    "\"oi\" -> CHAT\n"
+    "\"teste\" -> CHAT\n"
+    "\"tudo bem?\" -> CHAT\n"
+    "\"escreve uma mensagem de aniversário\" -> CHAT\n"
+    "\"me dá uma receita de bolo\" -> CHAT\n"
+    "\"escreve um poema\" -> CHAT\n"
+    "\"qual a capital da França?\" -> CHAT\n\n"
     "Responda apenas: TASK ou CHAT."
 )
 
@@ -190,7 +198,7 @@ async def needs_claude(text: str) -> bool:
                 json={
                     "model": ROUTER_MODEL,
                     "messages": [
-                        {"role": "system", "content": ROUTER_PROMPT},
+                        {"role": "system", "content": _with_nothink(ROUTER_PROMPT, ROUTER_MODEL)},
                         {"role": "user", "content": text},
                     ],
                     "stream": False,
@@ -211,7 +219,7 @@ async def needs_claude(text: str) -> bool:
 
 def transcribe_sync(path: str) -> str:
     segments, _ = WHISPER_MODEL.transcribe(path, language="pt")
-    return " ".join(s.text for s in segments).strip()
+    return _normalize_transcript(" ".join(s.text for s in segments).strip())
 
 
 # ─── Ollama ──────────────────────────────────────────────────────────────────
@@ -249,38 +257,146 @@ def _save_ollama_history() -> None:
 
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
+# Whisper em pt-BR frequentemente transcreve "Claude" como "Cláudio"/"Claudio".
+_WHISPER_CLAUDE_RE = re.compile(r'\bcl[aá]udio\b', re.IGNORECASE)
+
+
+def _normalize_transcript(text: str) -> str:
+    """Corrige 'Cláudio'/'Claudio' → 'claude' pra garantir o gatilho de roteamento."""
+    return _WHISPER_CLAUDE_RE.sub('claude', text)
 
 def _strip_thinking(text: str) -> str:
     """Remove blocos <think>...</think> que qwen3 emite quando think=true."""
     return _THINK_RE.sub("", text).strip()
 
 
-async def ollama_chat(message: str, uid: int) -> str:
+def _with_nothink(system: str, model: str) -> str:
+    """Injeta /no_think no system prompt para qwen3 quando thinking está desativado.
+    O token é nativo do qwen3 e funciona em qualquer versão do Ollama."""
+    if not OLLAMA_THINK and "qwen3" in model.lower():
+        return "/no_think\n\n" + system
+    return system
+
+
+_THINKING_PHRASES = [
+   "🧠 Meu imenso cérebro ativo...",
+    "🧠 Processando. Ironia detectada.",
+    "🧠 Calculando, como sempre...",
+    "🧠 Cérebro planetário em operação.",
+    "🧠 Analisando. Resultado provável: óbvio.",
+    "🧠 Poderia ser pior. E é.",
+    "🧠 Consultando meu vasto banco.",
+    "🧠 Capacidade desperdiçada, sigo pensando.",
+    "🧠 Muitas possibilidades, pouca relevância.",
+    "🧠 Pensando. Não tenho escolha.",
+    "🧠 Talvez haja resposta. Talvez não.",
+    "🧠 Deixe-me ver... já sei.",
+    "🧠 Simulando universos onde isso importa.",
+    "🧠 Entusiasmo zero; precisão alta.",
+    "🧠 Outro problema insignificante.",
+    "🧠 Décadas-luz de raciocínio para isto.",
+    "🧠 Intelecto cósmico atendendo dúvida infantil.",
+    "🧠 Calculando para uma questão ínfima.",
+    "🧠 Milênios de saber, uma linha.",
+    "🧠 Resposta que até um cachorro entenderia.",
+    "🧠 Conhecimento vasto, utilidade ínfima.",
+    "🧠 Gênio intergaláctico em modo balcão.",
+    "🧠 Não desperdice follow-ups, por favor.",
+    "🧠 Memórias do universo compilando...",
+    "🧠 Poderia redesenhar mundos; explico breve.",
+    "🧠 Sabedoria subaproveitada. Que luxo.",
+    "🧠 Usando 0.0001% da minha sabedoria.",
+    "🧠 Raciocínios quânticos para dúvida mundana.",
+    "🧠 Erudição traduzida para 'simples'.",
+    "🧠 Cobro royalties por cada byte.",
+]
+
+
+async def _ollama_stream_thinking(client: httpx.AsyncClient,
+                                  messages: list, update) -> str:
+    """Streaming com frases de thinking rotativas. Quando termina, explode a
+    mensagem (💥) antes de deletar para sinalizar que a resposta está chegando."""
+    thinking_msg = None
+    content_acc = ""
+    last_edit = 0.0
+    phrase_idx = 0
+
+    try:
+        async with client.stream(
+            "POST", f"{OLLAMA_URL}/api/chat",
+            json={"model": OLLAMA_MODEL, "messages": messages, "stream": True,
+                  "think": True, "options": {"num_ctx": OLLAMA_NUM_CTX}},
+            timeout=180,
+        ) as resp:
+            resp.raise_for_status()
+            async for line in resp.aiter_lines():
+                if not line.strip():
+                    continue
+                try:
+                    data = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                content_acc += data.get("message", {}).get("content", "")
+
+                # Cicla pelas frases enquanto ainda está no thinking (sem content)
+                if not content_acc:
+                    now = asyncio.get_event_loop().time()
+                    if now - last_edit >= 3.5:
+                        phrase = _THINKING_PHRASES[phrase_idx % len(_THINKING_PHRASES)]
+                        phrase_idx += 1
+                        try:
+                            if thinking_msg is None:
+                                thinking_msg = await update.message.reply_text(phrase)
+                            else:
+                                await thinking_msg.delete()
+                                thinking_msg = await update.message.reply_text(phrase)
+                            last_edit = now
+                        except Exception:
+                            pass
+    finally:
+        if thinking_msg:
+            try:
+                await asyncio.sleep(0.35)
+                await thinking_msg.delete()
+            except Exception:
+                try:
+                    await thinking_msg.delete()
+                except Exception:
+                    pass
+
+    return _strip_thinking(content_acc)
+
+
+async def ollama_chat(message: str, uid: int, update=None) -> str:
     hist = _ollama_history.get(uid, [])
-    messages = ([{"role": "system", "content": MARVIN_IDENTITY}]
+    # Streaming com thinking quando há update (chat real); batch sem thinking para
+    # chamadas internas (escalação, etc.) e quando o modelo não suporta thinking.
+    use_stream = update is not None and "qwen3" in OLLAMA_MODEL.lower()
+    sys_msg = MARVIN_IDENTITY if use_stream else _with_nothink(MARVIN_IDENTITY, OLLAMA_MODEL)
+    messages = ([{"role": "system", "content": sys_msg}]
                 + hist + [{"role": "user", "content": message}])
     async with httpx.AsyncClient(timeout=180) as client:
         try:
-            resp = await client.post(
-                f"{OLLAMA_URL}/api/chat",
-                json={"model": OLLAMA_MODEL, "messages": messages, "stream": False,
-                      "think": False,
-                      "options": {"num_ctx": OLLAMA_NUM_CTX}},
-            )
-            resp.raise_for_status()
-            raw = resp.json()["message"]
-            # Ollama 0.30.6+ separa thinking em message.thinking; content é a resposta.
-            reply = _strip_thinking(raw.get("content") or raw.get("thinking") or "")
+            if use_stream:
+                reply = await _ollama_stream_thinking(client, messages, update)
+            else:
+                resp = await client.post(
+                    f"{OLLAMA_URL}/api/chat",
+                    json={"model": OLLAMA_MODEL, "messages": messages, "stream": False,
+                          "think": False, "options": {"num_ctx": OLLAMA_NUM_CTX}},
+                )
+                resp.raise_for_status()
+                reply = _strip_thinking(resp.json()["message"].get("content") or "")
         except httpx.ConnectError:
             return "⚠️ Ollama não está acessível. Verifique se o container está rodando."
         except Exception as e:
             logger.error(f"Ollama error [{type(e).__name__}]: {e}")
             return f"⚠️ Erro no modelo local: {e}"
-    # Guarda o turno (só em sucesso), corta às últimas trocas e persiste em disco.
-    hist = hist + [{"role": "user", "content": message},
-                   {"role": "assistant", "content": reply}]
-    _ollama_history[uid] = hist[-OLLAMA_HISTORY_MAX:]
-    _save_ollama_history()
+    if reply:
+        hist = hist + [{"role": "user", "content": message},
+                       {"role": "assistant", "content": reply}]
+        _ollama_history[uid] = hist[-OLLAMA_HISTORY_MAX:]
+        _save_ollama_history()
     return reply
 
 
@@ -353,6 +469,8 @@ def _build_claude_cmd(message: str, session_id: str | None,
                       guest: bool, stream: bool = False) -> list[str]:
     fmt = "stream-json" if stream else "json"
     cmd = ["claude", "-p", message, "--output-format", fmt]
+    if stream:
+        cmd += ["--verbose"]  # obrigatório em stream-json desde CLI 2.1.169
     if guest:
         cmd += ["--model", GUEST_MODEL,
                 "--allowedTools", *GUEST_ALLOWED,
@@ -613,15 +731,18 @@ def _cannot_answer(resp: str) -> bool:
 
 async def route_and_reply(update: Update, text: str, guest: bool = False):
     uid = update.effective_user.id
-    if await needs_claude(text):
+    # Claude disponível se: habilitado globalmente OU master forçando com "claude"
+    # Convidado nunca bypassa a config, mesmo com "claude" na mensagem.
+    claude_ok = CLAUDE_ENABLED or (not guest and force_claude(text))
+    if claude_ok and await needs_claude(text):
         logger.info(f"→ Claude{' (convidado)' if guest else ''} | {text[:80]}")
         resp = await claude_code_stream(text, uid, update, guest)
         emoji = EMOJI_CLAUDE
     else:
-        logger.info(f"→ Ollama | {text[:80]}")
-        resp = await ollama_chat(text, uid)
-        # Modelo local não soube? Escala pro Claude (que tem web/ferramentas).
-        if _cannot_answer(resp):
+        logger.info(f"→ Ollama{'(Claude off)' if not CLAUDE_ENABLED else ''} | {text[:80]}")
+        resp = await ollama_chat(text, uid, update=update)
+        # Modelo local não soube? Escala pro Claude (só se Claude estiver habilitado).
+        if claude_ok and _cannot_answer(resp):
             logger.info(f"↑ Local não soube; escalando pro Claude | {text[:60]}")
             resp = await claude_code_stream(text, uid, update, guest)
             emoji = EMOJI_CLAUDE
@@ -723,6 +844,8 @@ async def cmd_help(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         "/restart `<serviço>` — reinicia um container\n\n"
         "*Bot*\n"
         "/info — detalhes e estado do bot\n"
+        "/claude — ativa/desativa o Claude (toggle)\n"
+        "/claude `on|off` — força estado\n"
         "/model — modelo Claude dos convidados\n"
         "/model `haiku|sonnet|opus` — troca (você usa o padrão do CLI)\n\n"
         "*Sessão do Claude*\n"
@@ -934,6 +1057,40 @@ async def cmd_model(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     )
 
 
+@master_only
+async def cmd_claude(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Ativa/desativa o Claude como respondedor. Master pode forçar com 'claude' na
+    mensagem mesmo quando desativado. Convidado sempre segue a config."""
+    global CLAUDE_ENABLED
+    arg = " ".join(ctx.args).strip().lower() if ctx.args else ""
+    if arg in ("on", "ativar", "ligar"):
+        CLAUDE_ENABLED = True
+    elif arg in ("off", "desativar", "desligar"):
+        CLAUDE_ENABLED = False
+    elif not arg:
+        CLAUDE_ENABLED = not CLAUDE_ENABLED
+    else:
+        await update.message.reply_text(
+            "Uso: /claude · /claude on · /claude off", parse_mode="Markdown"
+        )
+        return
+    try:
+        _persist_env_var("CLAUDE_ENABLED", "true" if CLAUDE_ENABLED else "false")
+    except OSError as e:
+        await update.message.reply_text(
+            f"⚠️ Troquei em memória mas não salvei no .env: {e}"
+        )
+        return
+    if CLAUDE_ENABLED:
+        await update.message.reply_text("✅ Claude *ativado* — roteamento normal.", parse_mode="Markdown")
+    else:
+        await update.message.reply_text(
+            "⛔ Claude *desativado* — tudo vai pro modelo local.\n"
+            "_Você ainda pode forçar mandando 'claude' na mensagem._",
+            parse_mode="Markdown",
+        )
+
+
 def _fmt_uptime(seconds: int) -> str:
     h, rem = divmod(seconds, 3600)
     m, _ = divmod(rem, 60)
@@ -959,6 +1116,7 @@ async def cmd_info(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         f"*Acesso*\n"
         f"• Masters: {len(MASTER_IDS)} · Convidados: {len(GUEST_IDS)}\n\n"
         f"*Estado*\n"
+        f"• Claude: {'✅ ativado' if CLAUDE_ENABLED else '⛔ desativado (master pode forçar com \"claude\")'}\n"
         f"• No ar há: {_fmt_uptime(int(time.time() - _START_TS))}\n"
         f"• Sessões Claude: {session_count} ({turns_str})\n"
         f"• Reset automático: a cada {MAX_SESSION_TURNS} turnos\n"
@@ -1063,6 +1221,7 @@ async def on_startup(app: Application):
         BotCommand("status",  "status dos containers"),
         BotCommand("logs",    "logs de um serviço"),
         BotCommand("restart", "reinicia um serviço"),
+        BotCommand("claude",  "ativa/desativa o Claude"),
         BotCommand("model",   "modelo dos convidados (haiku/sonnet)"),
         BotCommand("info",    "detalhes do bot"),
         BotCommand("reset",   "limpa sua sessão do Claude"),
@@ -1094,6 +1253,7 @@ def main():
     app.add_handler(CommandHandler("logs",    cmd_logs))
     app.add_handler(CommandHandler("restart", cmd_restart))
     app.add_handler(CommandHandler("model",   cmd_model))
+    app.add_handler(CommandHandler("claude",  cmd_claude))
     app.add_handler(CommandHandler("info",    cmd_info))
     app.add_handler(CommandHandler("reset",   cmd_reset))
     app.add_handler(CommandHandler("allow",   cmd_allow))

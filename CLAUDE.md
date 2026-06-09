@@ -305,8 +305,11 @@ editing it + restart changes the model. `/model` also switches it at runtime.
 | `TELEGRAM_TOKEN` | `.env` | Bot token from BotFather |
 | `TELEGRAM_USER_ID` | `.env` | Master ID(s), comma-separated — full access |
 | `TELEGRAM_GUEST_IDS` | `.env` | Guest IDs, comma-separated — limited access |
-| `OLLAMA_MODEL` | `.env` | Local model, e.g. `qwen2.5:3b` |
+| `OLLAMA_MODEL` | `.env` | Local chat model, e.g. `qwen3:1.7b` |
+| `GUEST_MODEL` | `.env` | Claude model for guests (`haiku`/`sonnet`); switchable via `/model` |
 | `WHISPER_MODEL` | `.env` | Whisper size (`small`, etc.) |
+| `CLAUDE_ENABLED` | `.env` | `true`/`false` — enable/disable Claude globally; master can always force with "claude" in message |
+| `OLLAMA_THINK` | `.env` | `true`/`false` — enable qwen3 thinking mode in chat (default `false`; adds ~5–15 s latency) |
 | `OLLAMA_URL` | unit | Ollama endpoint (`http://localhost:11434`) |
 | `WORKSPACE` | unit | cwd for the Claude CLI subprocess (= project root) |
 
@@ -339,6 +342,7 @@ Decorators enforce this: `@auth` (master+guest), `@master_only` (master),
 | `/logs <svc>` | master | last 30 log lines + diagnosis (via Claude) |
 | `/restart <svc>` | master | `docker compose restart <svc>` (via Claude) |
 | `/model [haiku\|sonnet\|opus]` | master | show / switch the **guest** Claude model; persisted to `.env` as `GUEST_MODEL`. Master always uses the CLI default (no `--model`). |
+| `/claude [on\|off]` | master | toggle Claude on/off (no arg = toggle); persisted to `.env` as `CLAUDE_ENABLED`. Master can still force Claude by saying "claude" in the message even when off. |
 | `/info` | master | bot details: models, access counts, uptime, active sessions, Whisper device |
 | `/reset` | master | clear caller's context (Claude session + Ollama history) |
 | `/allow <id>` | master | promote a user to guest — live, and persisted to `.env` |
@@ -355,7 +359,7 @@ managed manually: edit `TELEGRAM_USER_ID` in `.env`, then `/reboot`.
 
 ### Routing logic (`route_and_reply`)
 
-1. Message contains the word **"claude"** → forced to the Claude CLI.
+1. Message contains the word **"claude"** → forced to the Claude CLI (master only; guests always respect `CLAUDE_ENABLED`).
 2. Else the local model acts as **router** (`ROUTER_PROMPT`, TASK vs CHAT):
    TASK = needs tools / system / real-time internet data → Claude CLI;
    CHAT = static knowledge / conversation → Ollama answers locally.
@@ -363,6 +367,7 @@ managed manually: edit `TELEGRAM_USER_ID` in `.env`, then `/reboot`.
    PT+EN, e.g. "não tenho acesso", "real-time", weather/training-cutoff phrases)
    → **escalate** the same question to Claude (same tier).
 4. Router error → default to Claude.
+5. If `CLAUDE_ENABLED=false`, steps 1–4 only run for master with "claude" in message; everyone else stays on Ollama with no escalation.
 
 Each reply is prefixed with an emoji marking who answered (no model name shown):
 **👾 = Claude**, **⚡️ = local model** (`EMOJI_CLAUDE` / `EMOJI_LOCAL`).
