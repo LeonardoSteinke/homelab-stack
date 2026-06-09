@@ -57,10 +57,11 @@ def is_master(uid: int) -> bool:
 
 def is_guest(uid: int) -> bool:
     return uid in GUEST_IDS
-OLLAMA_MODEL    = os.environ.get("OLLAMA_MODEL", "qwen3:4b")
-# Mesmo modelo para roteamento e chat — evita carregar 2 LLMs em 4 GB de VRAM.
-# qwen3 pensa antes de responder; num_predict do router precisa ser alto o
-# suficiente para o thinking completar (~500 tokens) antes do "TASK"/"CHAT".
+OLLAMA_MODEL    = os.environ.get("OLLAMA_MODEL", "qwen2.5:3b")
+# qwen3:4b gera ~10k chars de thinking antes de responder → 4+ min na GTX 1050 Ti.
+# Usar qwen2.5:3b por padrão (rápido, ~30-50 tok/s). Para habilitar qwen3 sem
+# thinking, atualize o Ollama para >=0.6.5 que suporta think=false e defina
+# OLLAMA_MODEL=qwen3:4b no .env.
 ROUTER_MODEL    = os.environ.get("ROUTER_MODEL", OLLAMA_MODEL)
 OLLAMA_URL      = os.environ.get("OLLAMA_URL", "http://localhost:11434")
 # OLLAMA_THINK=true habilita thinking mode do qwen3 nas respostas de chat.
@@ -193,6 +194,7 @@ async def needs_claude(text: str) -> bool:
                         {"role": "user", "content": text},
                     ],
                     "stream": False,
+                    "think": False,
                     "options": {"num_predict": 800, "temperature": 0},
                 },
             )
@@ -262,6 +264,7 @@ async def ollama_chat(message: str, uid: int) -> str:
             resp = await client.post(
                 f"{OLLAMA_URL}/api/chat",
                 json={"model": OLLAMA_MODEL, "messages": messages, "stream": False,
+                      "think": False,
                       "options": {"num_ctx": OLLAMA_NUM_CTX}},
             )
             resp.raise_for_status()
