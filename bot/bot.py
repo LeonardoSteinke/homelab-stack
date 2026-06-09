@@ -57,7 +57,11 @@ def is_master(uid: int) -> bool:
 
 def is_guest(uid: int) -> bool:
     return uid in GUEST_IDS
-OLLAMA_MODEL    = os.environ.get("OLLAMA_MODEL", "qwen2.5:3b")
+OLLAMA_MODEL    = os.environ.get("OLLAMA_MODEL", "qwen3:4b")
+# Modelo separado só para roteamento (TASK/CHAT). Precisa ser rápido e sem
+# thinking mode — qwen2.5:3b é ideal. qwen3 pensa antes de responder e com
+# num_predict pequeno nunca chega ao "TASK"/"CHAT", quebrando o roteamento.
+ROUTER_MODEL    = os.environ.get("ROUTER_MODEL", "qwen2.5:3b")
 OLLAMA_URL      = os.environ.get("OLLAMA_URL", "http://localhost:11434")
 # OLLAMA_THINK=true habilita thinking mode do qwen3 nas respostas de chat.
 # O raciocínio interno é removido antes de exibir — usuário vê só a resposta.
@@ -170,7 +174,12 @@ def force_claude(text: str) -> bool:
 
 
 async def needs_claude(text: str) -> bool:
-    """Decide se a mensagem vai pro Claude. 'claude' força; senão o modelo decide."""
+    """Decide se a mensagem vai pro Claude. 'claude' força; senão o modelo decide.
+
+    Usa ROUTER_MODEL (qwen2.5:3b por padrão) em vez do modelo de chat: modelos
+    com thinking mode (qwen3) gastam todos os tokens pensando antes de responder,
+    tornando num_predict pequeno inútil para roteamento rápido.
+    """
     if force_claude(text):
         return True
     try:
@@ -178,19 +187,18 @@ async def needs_claude(text: str) -> bool:
             resp = await client.post(
                 f"{OLLAMA_URL}/api/chat",
                 json={
-                    "model": OLLAMA_MODEL,
+                    "model": ROUTER_MODEL,
                     "messages": [
                         {"role": "system", "content": ROUTER_PROMPT},
                         {"role": "user", "content": text},
                     ],
                     "stream": False,
-                    "think": False,
                     "options": {"num_predict": 5, "temperature": 0},
                 },
             )
             resp.raise_for_status()
             verdict = resp.json()["message"]["content"].upper()
-            logger.info(f"Roteador: {verdict.strip()[:20]} | {text[:60]}")
+            logger.info(f"Roteador ({ROUTER_MODEL}): {verdict.strip()[:20]} | {text[:60]}")
             return "TASK" in verdict
     except Exception as e:
         logger.warning(f"Roteador local falhou ({e}); encaminhando ao Claude.")
@@ -254,7 +262,6 @@ async def ollama_chat(message: str, uid: int) -> str:
             resp = await client.post(
                 f"{OLLAMA_URL}/api/chat",
                 json={"model": OLLAMA_MODEL, "messages": messages, "stream": False,
-                      "think": OLLAMA_THINK,
                       "options": {"num_ctx": OLLAMA_NUM_CTX}},
             )
             resp.raise_for_status()
@@ -939,7 +946,8 @@ async def cmd_info(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         f"👾 *{BOT_NAME}* — assistente do homelab\n\n"
         f"*Modelos*\n"
-        f"• Local (Ollama): `{OLLAMA_MODEL}` → {EMOJI_LOCAL}\n"
+        f"• Chat local: `{OLLAMA_MODEL}` → {EMOJI_LOCAL}\n"
+        f"• Roteador: `{ROUTER_MODEL}` (sem thinking)\n"
         f"• Convidado (Claude): `{GUEST_MODEL}` → {EMOJI_CLAUDE}\n"
         f"• Master (Claude): padrão do CLI → {EMOJI_CLAUDE}\n\n"
         f"*Acesso*\n"
