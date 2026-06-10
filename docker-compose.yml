@@ -199,7 +199,7 @@ services:
       - NEXTCLOUD_ADMIN_USER=${NEXTCLOUD_ADMIN_USER}
       - NEXTCLOUD_ADMIN_PASSWORD=${NEXTCLOUD_ADMIN_PASSWORD}
       # Tailscale IP adicionado: Nextcloud rejeita requests de hosts não listados aqui
-      - NEXTCLOUD_TRUSTED_DOMAINS=localhost 192.168.0.11 192.168.0.14 100.64.0.10 nextcloud.lab
+      - NEXTCLOUD_TRUSTED_DOMAINS=localhost ${LOCAL_IP} ${TAILSCALE_IP} nextcloud.lab
     volumes:
       - ./config/nextcloud:/var/www/html
       - ./nextcloud_data:/var/www/html/data
