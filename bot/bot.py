@@ -159,9 +159,14 @@ AGENT_MAX_ITER = int(os.environ.get("AGENT_MAX_ITER", "6"))
 _SAFE_CMD_PREFIXES = (
     "docker compose ", "docker ps", "docker logs", "docker stats", "docker inspect",
     "systemctl --user ",
-    "df ", "df\n", "free", "ps aux", "ps -", "uptime", "hostname",
+    "df ", "free", "ps aux", "ps -", "uptime", "hostname",
     "cat /proc/", "ls ", "journalctl --user ",
+    # testes automáticos — escopo restrito ao diretório bot/
+    "python3 -m pytest bot",
+    "python3 bot/tests.py",
 )
+# Metacaracteres que indicam tentativa de injeção de comandos adicionais.
+_SHELL_INJECTION_RE = re.compile(r'[;|`]|\$\(|&&|\|\|')
 # Timeout total do Claude (segundos). Tarefas longas no homelab podem demorar.
 CLAUDE_TIMEOUT    = int(os.environ.get("CLAUDE_TIMEOUT", "600"))
 
@@ -912,7 +917,10 @@ HOMELAB_TOOLS = [
 
 
 def _is_safe_command(cmd: str) -> bool:
-    return any(cmd.strip().startswith(p) for p in _SAFE_CMD_PREFIXES)
+    cmd = cmd.strip()
+    if _SHELL_INJECTION_RE.search(cmd):
+        return False
+    return any(cmd.startswith(p) for p in _SAFE_CMD_PREFIXES)
 
 
 def _unified_diff(old: str, new: str, filename: str) -> str:
@@ -1045,7 +1053,26 @@ async def _tool_write_file(path: str, content: str, uid: int, update) -> str:
                 f.write(old_content)
         with open(real, "w") as f:
             f.write(content)
-        return f"✅ `{filename}` atualizado (aprovado pelo Claude). Backup em `{filename}.bak`."
+        msg = f"✅ `{filename}` atualizado (aprovado pelo Claude). Backup em `{filename}.bak`."
+
+        # Para .py: roda os testes automáticos para validar a mudança
+        if real.endswith(".py"):
+            try:
+                tr = subprocess.run(
+                    ["python3", "-m", "pytest", "bot/tests.py", "-q", "--tb=short", "--no-header"],
+                    capture_output=True, text=True, cwd=WORKSPACE, timeout=60,
+                )
+                summary = (tr.stdout + tr.stderr).strip().splitlines()
+                last = next((l for l in reversed(summary) if l.strip()), "")
+                passed = tr.returncode == 0
+                msg += f"\n{'✅' if passed else '⚠️'} Testes: {last}"
+                if not passed:
+                    failing = "\n".join(summary[-15:])
+                    msg += f"\n```\n{failing}\n```"
+            except Exception as e:
+                msg += f"\n⚠️ Testes não rodaram: {e}"
+
+        return msg
 
     # Claude encontrou problemas → sinaliza escala
     return f"__NEEDS_CLAUDE__:Claude rejeitou o diff de `{filename}`: {review[:300]}"
@@ -1639,6 +1666,28 @@ async def cmd_info(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 
 @master_only
+async def cmd_selftest(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Roda a suíte de testes automáticos e reporta o resultado."""
+    await update.message.chat.send_action(ChatAction.TYPING)
+    try:
+        r = subprocess.run(
+            ["python3", "-m", "pytest", "bot/tests.py", "-v", "--tb=short", "--no-header"],
+            capture_output=True, text=True, cwd=WORKSPACE, timeout=60,
+        )
+        output = (r.stdout + r.stderr).strip()
+        # Pega só as últimas linhas se muito grande
+        lines = output.splitlines()
+        if len(lines) > 40:
+            output = "\n".join(lines[-40:])
+        status = "✅ Todos os testes passaram." if r.returncode == 0 else "❌ Falhas detectadas."
+        await send_chunks(update, f"{status}\n```\n{output}\n```")
+    except FileNotFoundError:
+        await update.message.reply_text("⚠️ pytest não encontrado. Instale: pip install pytest")
+    except Exception as e:
+        await update.message.reply_text(f"⚠️ Erro ao rodar testes: {e}")
+
+
+@master_only
 async def cmd_reset(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     had_session = _clear_session(uid)
@@ -1738,6 +1787,7 @@ async def on_startup(app: Application):
         BotCommand("claude",   "ativa/desativa o Claude"),
         BotCommand("model",    "modelo dos convidados (haiku/sonnet)"),
         BotCommand("info",     "detalhes do bot"),
+        BotCommand("selftest", "roda os testes automáticos do bot"),
         BotCommand("reset",    "limpa sua sessão do Claude"),
         BotCommand("allow",    "libera um convidado <id>"),
         BotCommand("deny",     "remove um convidado <id>"),
@@ -1772,7 +1822,8 @@ def main():
     app.add_handler(CommandHandler("model",   cmd_model))
     app.add_handler(CommandHandler("claude",  cmd_claude))
     app.add_handler(CommandHandler("info",    cmd_info))
-    app.add_handler(CommandHandler("reset",   cmd_reset))
+    app.add_handler(CommandHandler("selftest", cmd_selftest))
+    app.add_handler(CommandHandler("reset",    cmd_reset))
     app.add_handler(CommandHandler("allow",   cmd_allow))
     app.add_handler(CommandHandler("deny",    cmd_deny))
     app.add_handler(CommandHandler("reboot",  cmd_reboot))
