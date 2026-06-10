@@ -62,15 +62,19 @@ see their sections below.
 Media_Server/
 ├── docker-compose.yml
 ├── setup.sh                     # one-shot setup + provisioning script
+├── update-local-ip.sh           # detecta IP LAN ativo e reconfigura containers
+├── encode_light.sh              # cria versão leve de filmes pesados (VAAPI H264)
 ├── .env                         # secrets (git-ignored); see .env.example
 ├── .env.example                 # template, placeholders only (tracked)
 ├── .gitignore
-├── bot/                         # Telegram bot "Marvin" (host service) — see bot/README.md
-│   ├── bot.py · requirements.txt · install-host.sh · venv/
+├── bot/                         # Telegram bot "Marvin" (host service)
+│   ├── bot.py                   # lógica completa do bot
+│   ├── tests.py                 # 46 testes unitários (sem dependências externas)
+│   ├── CLAUDE.md · requirements.txt · install-host.sh · venv/
 ├── config/<service>/            # persistent per-container config (git-ignored)
 │   ├── nginx-proxy/conf.d/      # reverse-proxy routes (.lab)
 │   └── pihole/etc-dnsmasq.d/    # 02-lab.conf — *.lab wildcard DNS
-├── media/                       # git-ignored (tens of GB)
+├── media/                       # git-ignored (tens de GB)
 │   ├── filmes/   → /movies   (Radarr, Bazarr, Jellyfin, Plex)
 │   ├── series/   → /tv       (Sonarr, Bazarr)
 │   └── musicas/  → /music    (Lidarr)
@@ -91,6 +95,8 @@ file and random passwords if absent. Key variables:
 - `PIHOLE_PASSWORD`, `MYSQL_ROOT_PASSWORD`, `MYSQL_PASSWORD`,
   `NEXTCLOUD_ADMIN_USER` / `NEXTCLOUD_ADMIN_PASSWORD` — service credentials
 - `CLOUDFLARE_TUNNEL_TOKEN` — optional, for the Cloudflare Tunnel
+- `LOCAL_IP` — IP LAN ativo (atualizado automaticamente por `update-local-ip.sh`)
+- `TAILSCALE_IP` — IP fixo da interface Tailscale (`100.64.0.10`)
 - Bot (Marvin): `TELEGRAM_TOKEN`, `TELEGRAM_USER_ID` (master), `TELEGRAM_GUEST_IDS`,
   `OLLAMA_MODEL`, `GUEST_MODEL`, `WHISPER_MODEL` — see the Telegram bot section
 
@@ -144,9 +150,52 @@ TC/TELECINE, SCR/DVDSCR, R5, WORKPRINT).
 Manage via the Radarr/Sonarr API (keys in `config/<svc>/config.xml`); endpoints
 `/api/v3/qualityprofile`, `/customformat`, `/movie/editor`, `/importlist`.
 
+## Segurança de rede — port binding
+
+Jellyfin, Nextcloud e nginx-proxy têm as portas vinculadas **apenas** a duas interfaces:
+- `${LOCAL_IP}` — IP LAN ativo (ethernet ou WiFi, gerenciado por `update-local-ip.sh`)
+- `${TAILSCALE_IP}` — interface Tailscale (`100.64.0.10`)
+
+Nenhum desses serviços escuta em `0.0.0.0`. Os demais serviços (*arr, qBit, etc.) ficam
+em `0.0.0.0` mas só são acessíveis na LAN (sem port forwarding no roteador).
+
+**Se o IP da LAN mudar** (ex.: plugar/desplugar cabo ethernet):
+```bash
+./update-local-ip.sh          # detecta e aplica se necessário
+./update-local-ip.sh --check  # só verifica
+```
+
+O script é automatizado via:
+- `~/.config/systemd/user/media-local-ip.service` — roda no boot após a rede subir
+- `/etc/NetworkManager/dispatcher.d/99-media-server` — dispara ao plugar/desplugar cabo
+
+Logs: `journalctl --user -u media-local-ip -f`
+
 ## Hardware transcoding
 
-Jellyfin is configured with Intel VAAPI/QSV via `/dev/dri`. The container runs with group IDs `44` (video) and `992` (render). If transcoding fails, verify those GIDs match the host's `/dev/dri` device groups.
+Jellyfin é configurado com Intel VAAPI/QSV via `/dev/dri`. O container roda com GIDs
+`44` (video) e `992` (render). Se transcoding falhar, verifique se esses GIDs batem com
+os grupos do host para `/dev/dri`.
+
+**GPU VAAPI — limitações conhecidas:**
+- HEVC encode (`hevc_vaapi`) não suportado nessa GPU
+- H264 encode (`h264_vaapi`) suportado apenas em modo CQP (qualidade fixa, sem bitrate-alvo)
+- Use `-qp 26` para qualidade alta ou `-qp 28` para arquivos menores
+
+## encode_light.sh — versões leves de filmes
+
+Para filmes pesados (> 4 Mbps) que travam em WiFi, cria uma versão H264 VAAPI leve
+que o Jellyfin exibe como versão alternativa do mesmo filme.
+
+```bash
+DRY_RUN=1 ./encode_light.sh              # lista candidatos sem encodar
+./encode_light.sh                        # processa toda a biblioteca
+./encode_light.sh "caminho/filme.mkv"    # arquivo específico
+QP=28 ./encode_light.sh                  # qualidade menor / arquivo menor
+```
+
+Saída: `<nome> [light].mkv` na mesma pasta do original (~8× tempo real na GPU).
+No Jellyfin: Dashboard → Biblioteca → Editar → Avançado → "Mesclar múltiplas versões".
 
 ## Manual post-setup steps (not automated)
 
@@ -220,8 +269,9 @@ Remote/VPN access runs on the **host** (systemd `tailscaled`, not Docker).
 Common ops: `tailscale status`, `sudo tailscale up --advertise-routes=192.168.0.0/24 --ssh`,
 rename with `sudo tailscale set --hostname=<name>`.
 
-The host is on the LAN via **ethernet** `enp2s0` (`192.168.0.11`); the Wi-Fi
-`wlp3s0` (`192.168.0.14`) is the weak fallback.
+O host alterna entre **ethernet** `enp2s0` (`192.168.0.11`) e **WiFi** `wlp3s0`
+(`192.168.0.14`). O `update-local-ip.sh` detecta qual está ativo e atualiza `LOCAL_IP`
+no `.env` automaticamente. Verificar com `ip addr show` se houver dúvida.
 
 ## Credentials
 
