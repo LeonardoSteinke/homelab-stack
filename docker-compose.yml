@@ -141,9 +141,13 @@ services:
     tmpfs:
       - /cache
     ports:
-      - "8096:8096"
-      - "8920:8920"
-      - "7359:7359/udp"
+      # Restrito a LAN + Tailscale — sem exposição pública
+      - "${LOCAL_IP}:8096:8096"
+      - "${TAILSCALE_IP}:8096:8096"
+      - "${LOCAL_IP}:8920:8920"
+      - "${TAILSCALE_IP}:8920:8920"
+      # 7359/udp (service discovery) removido: não é necessário para playback
+      # e binding UDP por IP específico causa conflitos em alguns kernels
     networks:
       - media_net
     restart: unless-stopped
@@ -156,8 +160,11 @@ services:
       - ./config/nginx-proxy/conf.d:/etc/nginx/conf.d:ro
       - ./config/nginx-proxy/ssl:/etc/nginx/ssl:ro
     ports:
-      - "80:80"
-      - "443:443"
+      # Restrito a LAN + Tailscale — gateway de todos os *.lab
+      - "${LOCAL_IP}:80:80"
+      - "${TAILSCALE_IP}:80:80"
+      - "${LOCAL_IP}:443:443"
+      - "${TAILSCALE_IP}:443:443"
     networks:
       - nextcloud_net
       - media_net
@@ -191,12 +198,15 @@ services:
       - MYSQL_PASSWORD=${MYSQL_PASSWORD}
       - NEXTCLOUD_ADMIN_USER=${NEXTCLOUD_ADMIN_USER}
       - NEXTCLOUD_ADMIN_PASSWORD=${NEXTCLOUD_ADMIN_PASSWORD}
-      - NEXTCLOUD_TRUSTED_DOMAINS=localhost 192.168.0.11 192.168.0.14 nextcloud.lab
+      # Tailscale IP adicionado: Nextcloud rejeita requests de hosts não listados aqui
+      - NEXTCLOUD_TRUSTED_DOMAINS=localhost 192.168.0.11 192.168.0.14 100.64.0.10 nextcloud.lab
     volumes:
       - ./config/nextcloud:/var/www/html
       - ./nextcloud_data:/var/www/html/data
     ports:
-      - "8181:80"
+      # Restrito a LAN + Tailscale — sem exposição pública
+      - "${LOCAL_IP}:8181:80"
+      - "${TAILSCALE_IP}:8181:80"
     networks:
       - nextcloud_net
     restart: unless-stopped
