@@ -68,7 +68,30 @@ OLLAMA_THINK    = os.environ.get("OLLAMA_THINK", "false").lower() == "true"
 # sempre bypassa independente deste valor. Convidado respeita sempre.
 CLAUDE_ENABLED  = os.environ.get("CLAUDE_ENABLED", "true").lower() == "true"
 WORKSPACE       = os.environ.get("WORKSPACE", "/home/usuario/workspace/Media_Server")
+BOT_WORKSPACE   = os.path.join(WORKSPACE, "bot")
 WHISPER_SIZE    = os.environ.get("WHISPER_MODEL", "small")
+
+# ─── Serviços do homelab ──────────────────────────────────────────────────────
+LOCAL_IP        = "192.168.0.11"
+TAILSCALE_IP    = "100.64.0.10"
+JELLYFIN_API_KEY = os.environ.get("JELLYFIN_API_KEY", "")
+PLEX_TOKEN      = os.environ.get("PLEX_TOKEN", "")
+BAZARR_API_KEY  = os.environ.get("BAZARR_API_KEY", "")
+
+SERVICES_LIST = [
+    ("Jellyfin",    8096, "jellyfin.lab"),
+    ("Plex",       32400, "plex.lab"),
+    ("Radarr",      7878, "radarr.lab"),
+    ("Sonarr",      8989, "sonarr.lab"),
+    ("qBittorrent", 8080, "qbit.lab"),
+    ("Bazarr",      6767, "bazarr.lab"),
+    ("Prowlarr",    9696, "prowlarr.lab"),
+    ("Lidarr",      8686, "lidarr.lab"),
+    ("Nextcloud",   8181, "nextcloud.lab"),
+    ("Pi-hole",     8053, "pihole.lab"),
+    ("Homarr",      7575, "home.lab"),
+    ("Portainer",   9000, None),
+]
 WHISPER_MODEL   = None
 WHISPER_DEVICE  = "carregando"   # preenchido por load_whisper (ex: "GPU int8" / "CPU")
 _START_TS       = time.time()    # pra calcular uptime no /info
@@ -498,7 +521,7 @@ def claude_code(message: str, uid: int, guest: bool = False,
     try:
         cmd = _build_claude_cmd(message, None, guest, stream=False)
         result = subprocess.run(cmd, capture_output=True, text=True,
-                                cwd=WORKSPACE, timeout=CLAUDE_TIMEOUT)
+                                cwd=BOT_WORKSPACE, timeout=CLAUDE_TIMEOUT)
         text, _ = _extract_claude(result)
         return text or "Claude não retornou saída."
     except FileNotFoundError:
@@ -516,7 +539,7 @@ def _compact_session(session_id: str) -> str | None:
         result = subprocess.run(
             ["claude", "-p", "/compact", "--resume", session_id,
              "--output-format", "json", "--dangerously-skip-permissions"],
-            capture_output=True, text=True, cwd=WORKSPACE, timeout=60,
+            capture_output=True, text=True, cwd=BOT_WORKSPACE, timeout=60,
         )
         if result.returncode == 0:
             data = json.loads(result.stdout or "{}")
@@ -565,7 +588,7 @@ async def _run_streaming(message: str, session_id: str | None,
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-            cwd=WORKSPACE,
+            cwd=BOT_WORKSPACE,
         )
         thinking_msg = await update.message.reply_text(
             "⚙️ _Deixa eu ver isso..._", parse_mode="Markdown",
@@ -682,6 +705,37 @@ def master_only(func):
             return
         return await func(update, ctx)
     return wrapper
+
+
+def _get_bazarr_key() -> str:
+    if BAZARR_API_KEY:
+        return BAZARR_API_KEY
+    try:
+        path = os.path.join(WORKSPACE, "config/bazarr/config/config.yaml")
+        with open(path) as f:
+            m = re.search(r'apikey:\s*["\']?([a-f0-9]{32,})["\']?', f.read())
+            if m:
+                return m.group(1)
+    except Exception:
+        pass
+    return ""
+
+
+def _get_plex_token() -> str:
+    if PLEX_TOKEN:
+        return PLEX_TOKEN
+    try:
+        result = subprocess.run(
+            ["docker", "exec", "plex", "cat",
+             "/config/Library/Application Support/Plex Media Server/Preferences.xml"],
+            capture_output=True, text=True, timeout=10,
+        )
+        m = re.search(r'PlexOnlineToken="([^"]+)"', result.stdout)
+        if m:
+            return m.group(1)
+    except Exception:
+        pass
+    return ""
 
 
 async def notify_masters(ctx: ContextTypes.DEFAULT_TYPE, user, text: str):
@@ -1022,6 +1076,99 @@ async def cmd_restart(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 
 @master_only
+async def cmd_links(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    lines = ["*🖥️ Endereços dos serviços*\n"]
+    for name, port, lab in SERVICES_LIST:
+        lab_str = f"\n  `.lab`: `{lab}`" if lab else ""
+        lines.append(
+            f"*{name}*\n"
+            f"  Local: `{LOCAL_IP}:{port}`\n"
+            f"  VPN: `{TAILSCALE_IP}:{port}`{lab_str}"
+        )
+    await update.message.reply_text("\n\n".join(lines), parse_mode="Markdown")
+
+
+@master_only
+async def cmd_scan(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Força rescan das bibliotecas no Jellyfin e no Plex."""
+    await update.message.chat.send_action(ChatAction.TYPING)
+    results = []
+
+    jf_key = JELLYFIN_API_KEY
+    if not jf_key:
+        results.append("*Jellyfin:* ⚠️ configure `JELLYFIN_API_KEY` em `.env`")
+    else:
+        try:
+            async with httpx.AsyncClient(timeout=15) as client:
+                resp = await client.post(
+                    "http://localhost:8096/Library/Refresh",
+                    headers={"Authorization": f'MediaBrowser Token="{jf_key}"'},
+                )
+            results.append(
+                "*Jellyfin:* ✅ scan iniciado" if resp.status_code in (200, 204)
+                else f"*Jellyfin:* ❌ HTTP {resp.status_code}"
+            )
+        except Exception as e:
+            results.append(f"*Jellyfin:* ❌ {e}")
+
+    plex_tok = _get_plex_token()
+    if not plex_tok:
+        results.append("*Plex:* ⚠️ configure `PLEX_TOKEN` em `.env` (ou verifique se o container está rodando)")
+    else:
+        try:
+            async with httpx.AsyncClient(timeout=15) as client:
+                resp = await client.get(
+                    "http://localhost:32400/library/sections/all/refresh",
+                    params={"X-Plex-Token": plex_tok},
+                )
+            results.append(
+                "*Plex:* ✅ scan iniciado" if resp.status_code in (200, 204)
+                else f"*Plex:* ❌ HTTP {resp.status_code}"
+            )
+        except Exception as e:
+            results.append(f"*Plex:* ❌ {e}")
+
+    await update.message.reply_text("\n".join(results), parse_mode="Markdown")
+
+
+@master_only
+async def cmd_legendas(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Dispara busca de legendas para tudo que está na fila 'wanted' do Bazarr."""
+    await update.message.chat.send_action(ChatAction.TYPING)
+    key = _get_bazarr_key()
+    if not key:
+        await update.message.reply_text(
+            "⚠️ Chave do Bazarr não encontrada.\n"
+            "Adiciona `BAZARR_API_KEY=<chave>` em `.env` ou verifica "
+            "`config/bazarr/config/config.yaml`.",
+            parse_mode="Markdown",
+        )
+        return
+
+    results = []
+    async with httpx.AsyncClient(timeout=30) as client:
+        for task, label in (
+            ("search_wanted_movies",  "filmes"),
+            ("search_wanted_series",  "séries"),
+        ):
+            try:
+                resp = await client.post(
+                    "http://localhost:6767/api/system/tasks",
+                    params={"taskid": task},
+                    headers={"X-API-KEY": key},
+                )
+                results.append(
+                    f"✅ busca de legendas para {label} iniciada"
+                    if resp.status_code in (200, 204)
+                    else f"❌ {label}: HTTP {resp.status_code} — verifique o task ID"
+                )
+            except Exception as e:
+                results.append(f"❌ {label}: {e}")
+
+    await update.message.reply_text("\n".join(results), parse_mode="Markdown")
+
+
+@master_only
 async def cmd_model(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     """Troca o modelo Claude usado pelos CONVIDADOS. O master sempre usa o
     modelo padrão do CLI (sem --model)."""
@@ -1218,18 +1365,21 @@ async def on_startup(app: Application):
     ]
     # Menu completo só nos chats dos masters.
     master_cmds = [
-        BotCommand("status",  "status dos containers"),
-        BotCommand("logs",    "logs de um serviço"),
-        BotCommand("restart", "reinicia um serviço"),
-        BotCommand("claude",  "ativa/desativa o Claude"),
-        BotCommand("model",   "modelo dos convidados (haiku/sonnet)"),
-        BotCommand("info",    "detalhes do bot"),
-        BotCommand("reset",   "limpa sua sessão do Claude"),
-        BotCommand("allow",   "libera um convidado <id>"),
-        BotCommand("deny",    "remove um convidado <id>"),
-        BotCommand("reboot",  "reinicia o bot"),
-        BotCommand("id",      "mostra seu ID do Telegram"),
-        BotCommand("help",    "comandos de configuração"),
+        BotCommand("status",   "status dos containers"),
+        BotCommand("logs",     "logs de um serviço"),
+        BotCommand("restart",  "reinicia um serviço"),
+        BotCommand("links",    "endereços dos serviços"),
+        BotCommand("scan",     "rescan das bibliotecas (Jellyfin + Plex)"),
+        BotCommand("legendas", "busca legendas wanted (Bazarr)"),
+        BotCommand("claude",   "ativa/desativa o Claude"),
+        BotCommand("model",    "modelo dos convidados (haiku/sonnet)"),
+        BotCommand("info",     "detalhes do bot"),
+        BotCommand("reset",    "limpa sua sessão do Claude"),
+        BotCommand("allow",    "libera um convidado <id>"),
+        BotCommand("deny",     "remove um convidado <id>"),
+        BotCommand("reboot",   "reinicia o bot"),
+        BotCommand("id",       "mostra seu ID do Telegram"),
+        BotCommand("help",     "comandos de configuração"),
         BotCommand("ajuda",   "exemplos de mensagens"),
     ]
     try:
@@ -1248,10 +1398,13 @@ async def on_startup(app: Application):
 def main():
     app = Application.builder().token(TELEGRAM_TOKEN).post_init(on_startup).build()
 
-    app.add_handler(CommandHandler("start",   cmd_start))
-    app.add_handler(CommandHandler("status",  cmd_status))
-    app.add_handler(CommandHandler("logs",    cmd_logs))
-    app.add_handler(CommandHandler("restart", cmd_restart))
+    app.add_handler(CommandHandler("start",    cmd_start))
+    app.add_handler(CommandHandler("status",   cmd_status))
+    app.add_handler(CommandHandler("logs",     cmd_logs))
+    app.add_handler(CommandHandler("restart",  cmd_restart))
+    app.add_handler(CommandHandler("links",    cmd_links))
+    app.add_handler(CommandHandler("scan",     cmd_scan))
+    app.add_handler(CommandHandler("legendas", cmd_legendas))
     app.add_handler(CommandHandler("model",   cmd_model))
     app.add_handler(CommandHandler("claude",  cmd_claude))
     app.add_handler(CommandHandler("info",    cmd_info))

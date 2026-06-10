@@ -265,6 +265,7 @@ message). Edit that one constant to change the tone everywhere.
 ```
 bot/
 ├── bot.py            # entire bot — single file, all logic
+├── CLAUDE.md         # minimal homelab context loaded by the Claude CLI subprocess
 ├── requirements.txt  # python-telegram-bot, httpx, faster-whisper, requests
 ├── install-host.sh   # installer: Node 20, ffmpeg, Claude CLI, venv, systemd unit
 ├── Dockerfile        # unused alternative (host deploy is the real one)
@@ -310,8 +311,11 @@ editing it + restart changes the model. `/model` also switches it at runtime.
 | `WHISPER_MODEL` | `.env` | Whisper size (`small`, etc.) |
 | `CLAUDE_ENABLED` | `.env` | `true`/`false` — enable/disable Claude globally; master can always force with "claude" in message |
 | `OLLAMA_THINK` | `.env` | `true`/`false` — enable qwen3 thinking mode in chat (default `false`; adds ~5–15 s latency) |
+| `JELLYFIN_API_KEY` | `.env` | Jellyfin API key for `/scan` (create at jellyfin.lab → Dashboard → API Keys) |
+| `PLEX_TOKEN` | `.env` | Plex token for `/scan`; optional — auto-read from container via `docker exec` if unset |
+| `BAZARR_API_KEY` | `.env` | Bazarr API key for `/legendas`; optional — auto-read from `config/bazarr/config/config.yaml` |
 | `OLLAMA_URL` | unit | Ollama endpoint (`http://localhost:11434`) |
-| `WORKSPACE` | unit | cwd for the Claude CLI subprocess (= project root) |
+| `WORKSPACE` | unit | project root; Claude CLI subprocess runs from `$WORKSPACE/bot/` (loads `bot/CLAUDE.md`, not the root one) |
 
 ### External dependencies (must be present on the host)
 
@@ -341,6 +345,9 @@ Decorators enforce this: `@auth` (master+guest), `@master_only` (master),
 | `/status` | master | Docker container status (via Claude) |
 | `/logs <svc>` | master | last 30 log lines + diagnosis (via Claude) |
 | `/restart <svc>` | master | `docker compose restart <svc>` (via Claude) |
+| `/links` | master | list all service URLs (local IP, Tailscale IP, `.lab`) — no Claude, instant |
+| `/scan` | master | trigger library refresh on Jellyfin + Plex via their APIs — no Claude |
+| `/legendas` | master | trigger Bazarr `search_wanted_movies` + `search_wanted_series` tasks — no Claude |
 | `/model [haiku\|sonnet\|opus]` | master | show / switch the **guest** Claude model; persisted to `.env` as `GUEST_MODEL`. Master always uses the CLI default (no `--model`). |
 | `/claude [on\|off]` | master | toggle Claude on/off (no arg = toggle); persisted to `.env` as `CLAUDE_ENABLED`. Master can still force Claude by saying "claude" in the message even when off. |
 | `/info` | master | bot details: models, access counts, uptime, active sessions, Whisper device |
@@ -382,8 +389,10 @@ Model selection: master → Claude CLI default (no `--model`); guest → `GUEST_
 
 ### Editing the bot (incl. via Telegram / Marvin itself)
 
-The Claude CLI subprocess runs from `WORKSPACE` (= project root), so this
-CLAUDE.md is auto-loaded as context. To change behavior:
+The Claude CLI subprocess runs from `$WORKSPACE/bot/`, so `bot/CLAUDE.md` (not
+the root `CLAUDE.md`) is auto-loaded — it contains only the minimal homelab
+context the bot needs (service names/ports, docker compose path). This keeps
+Claude session context lean (~200 tokens vs ~5 000 for the root file). To change behavior:
 
 1. Edit `bot/bot.py` (all logic is there).
 2. Apply: `systemctl --user restart telegram-bot` — or `/reboot` from Telegram
