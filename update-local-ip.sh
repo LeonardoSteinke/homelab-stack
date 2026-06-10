@@ -126,7 +126,12 @@ if [[ "${1:-}" == "--check" ]]; then
 fi
 
 if [[ "$CURRENT_IP" == "$STORED_IP" ]]; then
-    ok "LOCAL_IP sem mudança ($CURRENT_IP). Nada a fazer."
+    ok "LOCAL_IP sem mudança ($CURRENT_IP). Verificando containers..."
+    # Garante que os containers estejam rodando e nas redes corretas após reboot.
+    # --force-recreate corrige caso o Docker tenha os preso na rede errada.
+    docker compose -f "$WORKSPACE/docker-compose.yml" up -d --force-recreate \
+        jellyfin nextcloud nginx-proxy 2>&1 | tee -a /tmp/update-local-ip.log
+    ok "Containers verificados."
     exit 0
 fi
 
@@ -143,7 +148,7 @@ ok "LOCAL_IP atualizado: ${STORED_IP:-?} → $CURRENT_IP"
 # ─── Reinicia containers afetados ────────────────────────────────────────────
 
 log "Reiniciando containers (jellyfin, nextcloud, nginx-proxy)..."
-docker compose -f "$WORKSPACE/docker-compose.yml" up -d \
+docker compose -f "$WORKSPACE/docker-compose.yml" up -d --force-recreate \
     jellyfin nextcloud nginx-proxy 2>&1 | tee -a /tmp/update-local-ip.log
 
 ok "Pronto. Jellyfin/Nextcloud agora escutam em $CURRENT_IP e ${TAILSCALE_IP:-100.64.0.10}."

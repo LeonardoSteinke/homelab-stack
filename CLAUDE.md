@@ -405,6 +405,7 @@ Decorators enforce this: `@auth` (master+guest), `@master_only` (master),
 | `/allow <id>` | master | promote a user to guest — live, and persisted to `.env` |
 | `/deny <id>` | master | remove a guest — live, wipes their context, persisted to `.env` |
 | `/reboot` | master | restart the bot via a transient systemd timer |
+| `/remote [stop]` | master | inicia/encerra sessão `claude remote-control`; envia a URL de acesso via Telegram |
 | `/id` | anyone | show caller's Telegram ID + tier |
 | `/help` | auth | master: config commands; guest: limited help |
 | `/ajuda` `/start` | auth | usage examples |

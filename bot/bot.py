@@ -8,7 +8,7 @@ Roteamento:
   - Mensagens gerais                → Ollama (modelo local, rápido)
   - Mensagens de voz                → Whisper (transcrição) → roteamento normal
 """
-import asyncio, difflib, json, logging, os, re, subprocess, tempfile, threading, time, uuid
+import asyncio, difflib, json, logging, os, pty, re, select, subprocess, tempfile, threading, time, uuid
 from telegram import Update, BotCommand, BotCommandScopeChat
 from telegram.constants import ChatAction
 from telegram.ext import (
@@ -102,6 +102,8 @@ SESSIONS_FILE        = os.path.join(WORKSPACE, ".claude_bot_sessions.json")
 ENV_FILE             = os.path.join(WORKSPACE, ".env")
 _session_lock        = threading.Lock()   # usado pelo caminho síncrono (fresh)
 _async_session_lock  = asyncio.Lock()     # usado pelo caminho de streaming
+_remote_proc: subprocess.Popen | None = None  # processo do claude remote-control
+_remote_master_fd: int | None = None          # PTY master do remote-control
 
 # Prefixo das respostas: emoji indica quem respondeu (sem citar o modelo).
 EMOJI_CLAUDE    = "👾"   # respondido pelo Claude CLI
@@ -1456,6 +1458,96 @@ async def cmd_reboot(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 
 @master_only
+async def cmd_remote(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    global _remote_proc, _remote_master_fd
+    arg = (ctx.args[0] if ctx.args else "").lower()
+
+    if arg == "stop":
+        if _remote_proc and _remote_proc.poll() is None:
+            _remote_proc.terminate()
+            try: _remote_proc.wait(timeout=3)
+            except subprocess.TimeoutExpired: _remote_proc.kill()
+        _remote_proc = None
+        if _remote_master_fd is not None:
+            try: os.close(_remote_master_fd)
+            except OSError: pass
+            _remote_master_fd = None
+        await update.message.reply_text("🔌 Remote control encerrado.")
+        return
+
+    if _remote_proc and _remote_proc.poll() is None:
+        await update.message.reply_text("⚠️ Sessão já ativa. Use /remote stop primeiro.")
+        return
+
+    await update.message.reply_text("⏳ Iniciando remote control...")
+
+    # PTY necessário: sem terminal, claude remote-control não exibe a URL.
+    master_fd, slave_fd = pty.openpty()
+    try:
+        proc = subprocess.Popen(
+            ["claude", "remote-control", "--name", "Marvin", "--spawn", "same-dir"],
+            stdin=slave_fd, stdout=slave_fd, stderr=slave_fd,
+            cwd=WORKSPACE, close_fds=True, preexec_fn=os.setsid,
+        )
+    except Exception as e:
+        os.close(master_fd); os.close(slave_fd)
+        await update.message.reply_text(f"❌ Erro ao iniciar: {e}")
+        return
+    os.close(slave_fd)
+
+    ansi_re  = re.compile(rb'\x1b\[[0-9;?]*[A-Za-z]|\r')
+    url_re   = re.compile(rb'https://claude\.ai/code\?environment=(\S+)')
+    deadline = time.time() + 30
+    buf      = b""
+    url      = None
+    loop     = asyncio.get_event_loop()
+
+    def read_url() -> str | None:
+        nonlocal buf
+        while time.time() < deadline and proc.poll() is None:
+            try:
+                r, _, _ = select.select([master_fd], [], [], 0.5)
+                if not r:
+                    continue
+                chunk = os.read(master_fd, 4096)
+                if not chunk:
+                    break
+                buf += chunk
+                m = url_re.search(ansi_re.sub(b"", buf))
+                if m:
+                    return "https://claude.ai/code?environment=" + m.group(1).decode()
+            except OSError:
+                break
+        return None
+
+    url = await loop.run_in_executor(None, read_url)
+
+    if url:
+        _remote_proc     = proc
+        _remote_master_fd = master_fd
+
+        def _drain():
+            while _remote_master_fd is not None and proc.poll() is None:
+                try:
+                    r, _, _ = select.select([master_fd], [], [], 1.0)
+                    if r: os.read(master_fd, 4096)
+                except OSError:
+                    break
+
+        threading.Thread(target=_drain, daemon=True).start()
+        await update.message.reply_text(
+            f"🖥️ *Remote Control ativo*\n\n`{url}`\n\nUse /remote stop para encerrar.",
+            parse_mode="Markdown",
+        )
+    else:
+        try: os.close(master_fd)
+        except OSError: pass
+        if proc.poll() is None:
+            proc.terminate()
+        await update.message.reply_text("❌ Timeout ao iniciar remote control.")
+
+
+@master_only
 async def cmd_restart(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     servico = " ".join(ctx.args) if ctx.args else ""
     if not servico:
@@ -1827,6 +1919,7 @@ def main():
     app.add_handler(CommandHandler("allow",   cmd_allow))
     app.add_handler(CommandHandler("deny",    cmd_deny))
     app.add_handler(CommandHandler("reboot",  cmd_reboot))
+    app.add_handler(CommandHandler("remote",  cmd_remote))
     app.add_handler(CommandHandler("help",    cmd_help))
     app.add_handler(CommandHandler("ajuda",   cmd_ajuda))
     app.add_handler(CommandHandler("id",      cmd_id))
