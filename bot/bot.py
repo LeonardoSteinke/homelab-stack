@@ -8,7 +8,7 @@ Roteamento:
   - Mensagens gerais                → Ollama (modelo local, rápido)
   - Mensagens de voz                → Whisper (transcrição) → roteamento normal
 """
-import asyncio, json, logging, os, re, subprocess, tempfile, threading, time, uuid
+import asyncio, difflib, json, logging, os, re, subprocess, tempfile, threading, time, uuid
 from telegram import Update, BotCommand, BotCommandScopeChat
 from telegram.constants import ChatAction
 from telegram.ext import (
@@ -150,7 +150,18 @@ OLLAMA_NUM_CTX      = 8192  # janela do modelo, pra caber e usar o histórico
 
 # Limite de turnos por sessão Claude: ao atingir, roda /compact para resumir o
 # contexto e continuar — em vez de resetar, preserva a continuidade.
-MAX_SESSION_TURNS = int(os.environ.get("MAX_SESSION_TURNS", "8"))
+MAX_SESSION_TURNS = int(os.environ.get("MAX_SESSION_TURNS", "3"))
+
+# Agente Ollama: máximo de iterações no loop de tool calling antes de desistir.
+AGENT_MAX_ITER = int(os.environ.get("AGENT_MAX_ITER", "6"))
+
+# Comandos shell liberados para o agente local. Whitelist de prefixos seguros.
+_SAFE_CMD_PREFIXES = (
+    "docker compose ", "docker ps", "docker logs", "docker stats", "docker inspect",
+    "systemctl --user ",
+    "df ", "df\n", "free", "ps aux", "ps -", "uptime", "hostname",
+    "cat /proc/", "ls ", "journalctl --user ",
+)
 # Timeout total do Claude (segundos). Tarefas longas no homelab podem demorar.
 CLAUDE_TIMEOUT    = int(os.environ.get("CLAUDE_TIMEOUT", "600"))
 
@@ -500,7 +511,10 @@ def _build_claude_cmd(message: str, session_id: str | None,
                 "--disallowedTools", *GUEST_DISALLOWED,
                 "--append-system-prompt", f"{MARVIN_IDENTITY} {GUEST_SYSTEM}"]
     else:
-        cmd += ["--dangerously-skip-permissions",
+        # --bare: pula CLAUDE.md auto-discovery, auto-memory, hooks, LSP e prefetches.
+        # MARVIN_IDENTITY já é passado explicitamente; contexto do projeto fica
+        # disponível via ferramentas (Read/Bash) quando necessário.
+        cmd += ["--bare", "--dangerously-skip-permissions",
                 "--append-system-prompt", MARVIN_IDENTITY]
     cmd += ["--resume", session_id] if session_id else ["--session-id", str(uuid.uuid4())]
     return cmd
@@ -783,25 +797,393 @@ def _cannot_answer(resp: str) -> bool:
     return any(m in low for m in _CANNOT_MARKERS)
 
 
+# ─── Ferramentas do agente local (Ollama tool calling) ───────────────────────
+
+# Extensões de arquivo que exigem revisão do Claude antes de serem escritas.
+_REVIEWED_EXTS = (".py", ".sh", ".yml", ".yaml")
+
+HOMELAB_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "docker_status",
+            "description": "Mostra o status de todos os containers Docker",
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "docker_logs",
+            "description": "Mostra os logs recentes de um container/serviço",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "service": {"type": "string", "description": "Nome do serviço (ex: radarr)"},
+                    "lines":   {"type": "integer", "description": "Número de linhas (padrão 30)"},
+                },
+                "required": ["service"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "docker_restart",
+            "description": "Reinicia um container/serviço Docker",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "service": {"type": "string", "description": "Nome do serviço"},
+                },
+                "required": ["service"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_bash",
+            "description": (
+                "Executa um comando shell seguro (docker, systemctl --user, df, free, "
+                "ps, uptime, ls, journalctl). Não use para rm, curl, sudo, wget."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "command": {"type": "string", "description": "Comando a executar"},
+                },
+                "required": ["command"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_file",
+            "description": "Lê o conteúdo de um arquivo dentro do workspace",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Caminho relativo ao workspace ou absoluto"},
+                },
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "write_file",
+            "description": (
+                "Escreve/substitui o conteúdo de um arquivo. Arquivos .py/.sh/.yml/.yaml "
+                "são revisados pelo Claude antes de serem aplicados; se rejeitados, a "
+                "tarefa é escalada para o Claude."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path":    {"type": "string", "description": "Caminho do arquivo"},
+                    "content": {"type": "string", "description": "Novo conteúdo completo do arquivo"},
+                },
+                "required": ["path", "content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "escalate_to_claude",
+            "description": (
+                "Escala a tarefa para o Claude quando for complexa demais para o modelo "
+                "local: debugging profundo, refatoração grande, múltiplos arquivos, lógica "
+                "não trivial."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "reason": {"type": "string", "description": "Por que precisa do Claude"},
+                },
+                "required": ["reason"],
+            },
+        },
+    },
+]
+
+
+def _is_safe_command(cmd: str) -> bool:
+    return any(cmd.strip().startswith(p) for p in _SAFE_CMD_PREFIXES)
+
+
+def _unified_diff(old: str, new: str, filename: str) -> str:
+    lines = list(difflib.unified_diff(
+        old.splitlines(keepends=True),
+        new.splitlines(keepends=True),
+        fromfile=f"a/{filename}",
+        tofile=f"b/{filename}",
+    ))
+    return "".join(lines)
+
+
+def _resolve_path(path: str) -> tuple[str, str | None]:
+    """Retorna (caminho_absoluto, erro). Rejeita caminhos fora do workspace."""
+    if not os.path.isabs(path):
+        path = os.path.join(WORKSPACE, path)
+    real = os.path.realpath(path)
+    if not real.startswith(os.path.realpath(WORKSPACE)):
+        return "", "⛔ Acesso negado: caminho fora do workspace"
+    return real, None
+
+
+async def _tool_docker_status() -> str:
+    try:
+        r = subprocess.run(
+            ["docker", "compose", "ps"],
+            capture_output=True, text=True, cwd=WORKSPACE, timeout=15,
+        )
+        return r.stdout or r.stderr or "(sem output)"
+    except Exception as e:
+        return f"Erro: {e}"
+
+
+async def _tool_docker_logs(service: str, lines: int = 30) -> str:
+    try:
+        r = subprocess.run(
+            ["docker", "compose", "logs", "--tail", str(lines), service],
+            capture_output=True, text=True, cwd=WORKSPACE, timeout=20,
+        )
+        out = (r.stdout + r.stderr)[:4000]
+        return out or "(sem logs)"
+    except Exception as e:
+        return f"Erro: {e}"
+
+
+async def _tool_docker_restart(service: str) -> str:
+    try:
+        r = subprocess.run(
+            ["docker", "compose", "restart", service],
+            capture_output=True, text=True, cwd=WORKSPACE, timeout=60,
+        )
+        if r.returncode == 0:
+            return f"✅ {service} reiniciado com sucesso."
+        return f"❌ Erro ao reiniciar {service}:\n{r.stderr}"
+    except Exception as e:
+        return f"Erro: {e}"
+
+
+async def _tool_run_bash(command: str) -> str:
+    if not _is_safe_command(command):
+        return f"⛔ Comando bloqueado: `{command}`. Use docker, systemctl --user, df, free, ps, ls."
+    try:
+        r = subprocess.run(
+            command, shell=True, capture_output=True, text=True,
+            cwd=WORKSPACE, timeout=30,
+        )
+        return (r.stdout + r.stderr)[:3000] or "(sem output)"
+    except subprocess.TimeoutExpired:
+        return "⏱️ Timeout"
+    except Exception as e:
+        return f"Erro: {e}"
+
+
+async def _tool_read_file(path: str) -> str:
+    real, err = _resolve_path(path)
+    if err:
+        return err
+    try:
+        with open(real) as f:
+            content = f.read()
+        if len(content) > 8000:
+            content = content[:8000] + "\n...(truncado)"
+        return content
+    except Exception as e:
+        return f"Erro ao ler: {e}"
+
+
+async def _tool_write_file(path: str, content: str, uid: int, update) -> str:
+    """Escreve um arquivo. Arquivos críticos passam por revisão do Claude.
+    Se o Claude reprovar, retorna __NEEDS_CLAUDE__ para escalar a tarefa inteira."""
+    real, err = _resolve_path(path)
+    if err:
+        return err
+    filename = os.path.basename(real)
+
+    try:
+        with open(real) as f:
+            old_content = f.read()
+    except FileNotFoundError:
+        old_content = ""
+
+    diff = _unified_diff(old_content, content, filename)
+    if not diff:
+        return "Nenhuma alteração detectada no arquivo."
+
+    needs_review = any(real.endswith(ext) for ext in _REVIEWED_EXTS)
+
+    if not needs_review:
+        if old_content:
+            with open(real + ".bak", "w") as f:
+                f.write(old_content)
+        with open(real, "w") as f:
+            f.write(content)
+        return f"✅ `{filename}` atualizado (backup em `{filename}.bak`)."
+
+    # Arquivo crítico: envia diff para o Claude revisar
+    review_prompt = (
+        f"O modelo local quer modificar `{filename}`. Revisa o diff abaixo.\n\n"
+        f"```diff\n{diff}\n```\n\n"
+        "Verifica: segurança, integridade lógica, sintaxe Python, impacto nos serviços.\n"
+        "Se estiver correto: responda APENAS com a palavra APROVADO.\n"
+        "Se houver problemas: descreva-os de forma concisa (sem corrigir — só reportar)."
+    )
+    review = await asyncio.to_thread(claude_code, review_prompt, uid)
+    logger.info(f"Revisão Claude para {filename}: {review[:80]}")
+
+    if "APROVADO" in review.upper():
+        if old_content:
+            with open(real + ".bak", "w") as f:
+                f.write(old_content)
+        with open(real, "w") as f:
+            f.write(content)
+        return f"✅ `{filename}` atualizado (aprovado pelo Claude). Backup em `{filename}.bak`."
+
+    # Claude encontrou problemas → sinaliza escala
+    return f"__NEEDS_CLAUDE__:Claude rejeitou o diff de `{filename}`: {review[:300]}"
+
+
+async def _execute_homelab_tool(name: str, args: dict, uid: int, update) -> str:
+    if name == "docker_status":
+        return await _tool_docker_status()
+    if name == "docker_logs":
+        return await _tool_docker_logs(args.get("service", ""), int(args.get("lines", 30)))
+    if name == "docker_restart":
+        return await _tool_docker_restart(args.get("service", ""))
+    if name == "run_bash":
+        return await _tool_run_bash(args.get("command", ""))
+    if name == "read_file":
+        return await _tool_read_file(args.get("path", ""))
+    if name == "write_file":
+        return await _tool_write_file(args.get("path", ""), args.get("content", ""), uid, update)
+    if name == "escalate_to_claude":
+        logger.info(f"Agente Ollama solicitou escala: {args.get('reason', '')[:80]}")
+        return "__ESCALATE__"
+    return f"Ferramenta desconhecida: {name}"
+
+
+async def ollama_agent(message: str, uid: int, update) -> tuple[str, bool]:
+    """Loop agentico: Ollama com tool calling para tarefas do homelab.
+    Retorna (resposta, escalated). Se escalated=True o chamador repassa ao Claude."""
+    hist = _ollama_history.get(uid, [])
+    sys_content = _with_nothink(MARVIN_IDENTITY, OLLAMA_MODEL)
+    messages = (
+        [{"role": "system", "content": sys_content}]
+        + hist
+        + [{"role": "user", "content": message}]
+    )
+
+    async with httpx.AsyncClient(timeout=180) as client:
+        for iteration in range(AGENT_MAX_ITER):
+            try:
+                resp = await client.post(
+                    f"{OLLAMA_URL}/api/chat",
+                    json={
+                        "model":   OLLAMA_MODEL,
+                        "messages": messages,
+                        "tools":   HOMELAB_TOOLS,
+                        "stream":  False,
+                        "think":   False,
+                        "options": {"num_ctx": OLLAMA_NUM_CTX},
+                    },
+                )
+                resp.raise_for_status()
+                data    = resp.json()
+                msg     = data.get("message", {})
+                calls   = msg.get("tool_calls") or []
+                content = _strip_thinking(msg.get("content") or "")
+
+                if not calls:
+                    # Resposta final sem mais ferramentas
+                    if content:
+                        new_hist = hist + [
+                            {"role": "user",      "content": message},
+                            {"role": "assistant", "content": content},
+                        ]
+                        _ollama_history[uid] = new_hist[-OLLAMA_HISTORY_MAX:]
+                        _save_ollama_history()
+                    return content, False
+
+                # Adiciona a mensagem do assistente (com tool_calls) ao histórico
+                messages.append({"role": "assistant", "content": content, "tool_calls": calls})
+
+                for tc in calls:
+                    fn        = tc.get("function", {})
+                    tool_name = fn.get("name", "")
+                    tool_args = fn.get("arguments") or {}
+                    if isinstance(tool_args, str):
+                        try:
+                            tool_args = json.loads(tool_args)
+                        except Exception:
+                            tool_args = {}
+
+                    logger.info(f"Agente Ollama [{iteration+1}]: {tool_name}({list(tool_args.keys())})")
+                    result = await _execute_homelab_tool(tool_name, tool_args, uid, update)
+
+                    if result in ("__ESCALATE__",) or result.startswith("__NEEDS_CLAUDE__"):
+                        return "", True
+
+                    messages.append({"role": "tool", "content": result})
+
+            except Exception as e:
+                logger.error(f"Agente Ollama erro iteração {iteration}: {e}")
+                return f"⚠️ Erro no agente local: {e}", False
+
+    return "Atingi o limite de iterações sem resposta final.", False
+
+
 async def route_and_reply(update: Update, text: str, guest: bool = False):
     uid = update.effective_user.id
-    # Claude disponível se: habilitado globalmente OU master forçando com "claude"
+    # Claude disponível se: habilitado globalmente OU master forçando com "claude".
     # Convidado nunca bypassa a config, mesmo com "claude" na mensagem.
     claude_ok = CLAUDE_ENABLED or (not guest and force_claude(text))
-    if claude_ok and await needs_claude(text):
-        logger.info(f"→ Claude{' (convidado)' if guest else ''} | {text[:80]}")
-        resp = await claude_code_stream(text, uid, update, guest)
+
+    if claude_ok and force_claude(text):
+        # Gatilho explícito → Claude direto
+        logger.info(f"→ Claude (forçado) | {text[:80]}")
+        resp  = await claude_code_stream(text, uid, update, guest)
         emoji = EMOJI_CLAUDE
+
+    elif await needs_claude(text):
+        if not guest:
+            # Master: tenta resolver com agente local + ferramentas
+            logger.info(f"→ Agente Ollama (TASK) | {text[:80]}")
+            resp, escalated = await ollama_agent(text, uid, update)
+            if escalated or (not resp and claude_ok):
+                logger.info(f"↑ Escalando pro Claude | {text[:60]}")
+                resp  = await claude_code_stream(text, uid, update, guest=False)
+                emoji = EMOJI_CLAUDE
+            else:
+                emoji = EMOJI_LOCAL
+        elif claude_ok:
+            # Convidado com Claude habilitado
+            logger.info(f"→ Claude (convidado/TASK) | {text[:80]}")
+            resp  = await claude_code_stream(text, uid, update, guest=True)
+            emoji = EMOJI_CLAUDE
+        else:
+            # Convidado com Claude desabilitado
+            logger.info(f"→ Ollama (convidado/Claude off) | {text[:80]}")
+            resp  = await ollama_chat(text, uid, update=update)
+            emoji = EMOJI_LOCAL
+
     else:
-        logger.info(f"→ Ollama{'(Claude off)' if not CLAUDE_ENABLED else ''} | {text[:80]}")
+        logger.info(f"→ Ollama (CHAT){'(Claude off)' if not CLAUDE_ENABLED else ''} | {text[:80]}")
         resp = await ollama_chat(text, uid, update=update)
-        # Modelo local não soube? Escala pro Claude (só se Claude estiver habilitado).
         if claude_ok and _cannot_answer(resp):
             logger.info(f"↑ Local não soube; escalando pro Claude | {text[:60]}")
-            resp = await claude_code_stream(text, uid, update, guest)
+            resp  = await claude_code_stream(text, uid, update, guest)
             emoji = EMOJI_CLAUDE
         else:
             emoji = EMOJI_LOCAL
+
     await send_chunks(update, f"{emoji} {resp}")
 
 
@@ -833,14 +1215,8 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 @master_only
 async def cmd_status(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await update.message.chat.send_action(ChatAction.TYPING)
-    resp = await asyncio.to_thread(
-        claude_code,
-        "Mostra o status de todos os containers docker de forma concisa. "
-        "Usa emojis ✅ para rodando e ❌ para parado.",
-        update.effective_user.id,
-        fresh=True,
-    )
-    await send_chunks(update, resp)
+    output = await _tool_docker_status()
+    await send_chunks(update, f"```\n{output}\n```")
 
 
 @master_only
@@ -850,14 +1226,8 @@ async def cmd_logs(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("Uso: /logs <serviço>  — ex: /logs radarr")
         return
     await update.message.chat.send_action(ChatAction.TYPING)
-    resp = await asyncio.to_thread(
-        claude_code,
-        f"Mostra as últimas 30 linhas de log do serviço '{servico}' e identifica "
-        f"se há algum erro ou problema.",
-        update.effective_user.id,
-        fresh=True,
-    )
-    await send_chunks(update, resp)
+    output = await _tool_docker_logs(servico, 30)
+    await send_chunks(update, f"📋 *{servico}*\n```\n{output}\n```")
 
 
 @auth
@@ -1065,14 +1435,8 @@ async def cmd_restart(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("Uso: /restart <serviço>  — ex: /restart bazarr")
         return
     await update.message.chat.send_action(ChatAction.TYPING)
-    resp = await asyncio.to_thread(
-        claude_code,
-        f"Reinicia o container/serviço docker '{servico}' (docker compose restart "
-        f"{servico}) e confirma de forma concisa se subiu com ✅ ou falhou com ❌.",
-        update.effective_user.id,
-        fresh=True,
-    )
-    await send_chunks(update, resp)
+    result = await _tool_docker_restart(servico)
+    await send_chunks(update, result)
 
 
 @master_only
