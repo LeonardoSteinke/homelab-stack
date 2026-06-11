@@ -607,6 +607,7 @@ async def _run_streaming(message: str, session_id: str | None,
         proc = await asyncio.create_subprocess_exec(
             *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             cwd=BOT_WORKSPACE,
+            limit=2**23,  # 8 MB — evita "chunk is longer than limit" em respostas longas
         )
         thinking_msg = await update.message.reply_text(
             "⚙️ _Deixa eu ver isso..._", parse_mode="Markdown",
@@ -1597,7 +1598,7 @@ async def cmd_scan(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         try:
             async with httpx.AsyncClient(timeout=15) as client:
                 resp = await client.post(
-                    "http://localhost:8096/Library/Refresh",
+                    f"http://{LOCAL_IP}:8096/Library/Refresh",
                     headers={"Authorization": f'MediaBrowser Token="{jf_key}"'},
                 )
             results.append(
