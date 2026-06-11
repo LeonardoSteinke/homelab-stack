@@ -207,15 +207,15 @@ import sys, json, urllib.request as req
 base, key = sys.argv[1], sys.argv[2]
 headers = {"X-Api-Key": key, "Content-Type": "application/json"}
 
-# Limite de qualidade 85 MB/min (~10 GB/120min)
+# Limite de qualidade 75 MB/min (~9 GB/120min)
 r = req.Request(f"{base}/qualitydefinition", headers=headers)
 with req.urlopen(r) as resp: defs = json.loads(resp.read())
 for d in defs:
-    if (d.get("maxSize") or 0) == 0 or (d.get("maxSize") or 999) > 85:
-        d["maxSize"] = 85.0; d["preferredSize"] = 80.0
+    if (d.get("maxSize") or 0) == 0 or (d.get("maxSize") or 999) > 75:
+        d["maxSize"] = 75.0; d["preferredSize"] = 70.0
         payload = json.dumps(d).encode()
         req.urlopen(req.Request(f"{base}/qualitydefinition/{d['id']}", data=payload, headers=headers, method="PUT")).read()
-print("  Radarr: qualidades configuradas (85 MB/min)")
+print("  Radarr: qualidades configuradas (75 MB/min)")
 
 # Root folder /movies
 with req.urlopen(req.Request(f"{base}/rootfolder", headers=headers)) as r: rfs = json.loads(r.read())
@@ -252,10 +252,10 @@ headers = {"X-Api-Key": key, "Content-Type": "application/json"}
 r = req.Request(f"{base}/qualitydefinition", headers=headers)
 with req.urlopen(r) as resp: defs = json.loads(resp.read())
 for d in defs:
-    if (d.get("maxSize") or 0) == 0 or (d.get("maxSize") or 999) > 85:
-        d["maxSize"] = 85.0; d["preferredSize"] = 80.0
+    if (d.get("maxSize") or 0) == 0 or (d.get("maxSize") or 999) > 75:
+        d["maxSize"] = 75.0; d["preferredSize"] = 70.0
         req.urlopen(req.Request(f"{base}/qualitydefinition/{d['id']}", data=json.dumps(d).encode(), headers=headers, method="PUT")).read()
-print("  Sonarr: qualidades configuradas (85 MB/min)")
+print("  Sonarr: qualidades configuradas (75 MB/min)")
 PYEOF
 } || warn "Sonarr: provisionamento pulado"
 

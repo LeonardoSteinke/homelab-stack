@@ -8,7 +8,7 @@ Roteamento:
   - Mensagens gerais                → Ollama (modelo local, rápido)
   - Mensagens de voz                → Whisper (transcrição) → roteamento normal
 """
-import asyncio, difflib, json, logging, os, pty, re, select, subprocess, tempfile, threading, time, uuid
+import asyncio, difflib, json, logging, os, pty, re, select, subprocess, tempfile, threading, time, uuid, xml.etree.ElementTree as ET
 from telegram import Update, BotCommand, BotCommandScopeChat
 from telegram.constants import ChatAction
 from telegram.ext import (
@@ -518,10 +518,7 @@ def _build_claude_cmd(message: str, session_id: str | None,
                 "--disallowedTools", *GUEST_DISALLOWED,
                 "--append-system-prompt", f"{MARVIN_IDENTITY} {GUEST_SYSTEM}"]
     else:
-        # --bare: pula CLAUDE.md auto-discovery, auto-memory, hooks, LSP e prefetches.
-        # MARVIN_IDENTITY já é passado explicitamente; contexto do projeto fica
-        # disponível via ferramentas (Read/Bash) quando necessário.
-        cmd += ["--bare", "--dangerously-skip-permissions",
+        cmd += ["--dangerously-skip-permissions",
                 "--append-system-prompt", MARVIN_IDENTITY]
     cmd += ["--resume", session_id] if session_id else ["--session-id", str(uuid.uuid4())]
     return cmd
@@ -726,6 +723,15 @@ def master_only(func):
             return
         return await func(update, ctx)
     return wrapper
+
+
+def _get_arr_key(service: str) -> str:
+    """Lê a API key do Radarr ou Sonarr a partir do config.xml gerado na inicialização."""
+    try:
+        path = os.path.join(WORKSPACE, f"config/{service}/config.xml")
+        return ET.parse(path).getroot().findtext("ApiKey") or ""
+    except Exception:
+        return ""
 
 
 def _get_bazarr_key() -> str:
@@ -1293,14 +1299,21 @@ async def cmd_help(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         "⚙️ *Comandos de configuração* (master)\n\n"
         "*Serviços*\n"
         "/status — status dos containers\n"
-        "/logs `<serviço>` — logs + diagnóstico\n"
-        "/restart `<serviço>` — reinicia um container\n\n"
+        "/logs `<serviço>` — logs de um serviço\n"
+        "/restart `<serviço>` — reinicia um container\n"
+        "/links — endereços de todos os serviços\n\n"
+        "*Mídia*\n"
+        "/scan — rescan Jellyfin/Plex + sync listas Radarr/Sonarr\n"
+        "/legendas — busca legendas wanted (Bazarr)\n\n"
         "*Bot*\n"
         "/info — detalhes e estado do bot\n"
         "/claude — ativa/desativa o Claude (toggle)\n"
         "/claude `on|off` — força estado\n"
         "/model — modelo Claude dos convidados\n"
-        "/model `haiku|sonnet|opus` — troca (você usa o padrão do CLI)\n\n"
+        "/model `haiku|sonnet|opus` — troca (você usa o padrão do CLI)\n"
+        "/selftest — roda os testes automáticos do bot\n"
+        "/remote — inicia sessão de remote control\n"
+        "/remote stop — encerra a sessão\n\n"
         "*Sessão do Claude*\n"
         "/reset — limpa a sua sessão (cada usuário tem a própria)\n\n"
         "*Acesso*\n"
@@ -1573,7 +1586,7 @@ async def cmd_links(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 @master_only
 async def cmd_scan(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    """Força rescan das bibliotecas no Jellyfin e no Plex."""
+    """Força rescan das bibliotecas no Jellyfin e no Plex, e sincroniza listas no Radarr/Sonarr."""
     await update.message.chat.send_action(ChatAction.TYPING)
     results = []
 
@@ -1610,6 +1623,25 @@ async def cmd_scan(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             )
         except Exception as e:
             results.append(f"*Plex:* ❌ {e}")
+
+    for svc_name, port, svc_id in (("Radarr", 7878, "radarr"), ("Sonarr", 8989, "sonarr")):
+        key = _get_arr_key(svc_id)
+        if not key:
+            results.append(f"*{svc_name}:* ⚠️ chave API não encontrada em `config/{svc_id}/config.xml`")
+        else:
+            try:
+                async with httpx.AsyncClient(timeout=15) as client:
+                    resp = await client.post(
+                        f"http://localhost:{port}/api/v3/command",
+                        json={"name": "ImportListSync"},
+                        headers={"X-Api-Key": key},
+                    )
+                results.append(
+                    f"*{svc_name}:* ✅ sync de listas iniciado" if resp.status_code in (200, 201)
+                    else f"*{svc_name}:* ❌ HTTP {resp.status_code}"
+                )
+            except Exception as e:
+                results.append(f"*{svc_name}:* ❌ {e}")
 
     await update.message.reply_text("\n".join(results), parse_mode="Markdown")
 
@@ -1874,7 +1906,7 @@ async def on_startup(app: Application):
         BotCommand("logs",     "logs de um serviço"),
         BotCommand("restart",  "reinicia um serviço"),
         BotCommand("links",    "endereços dos serviços"),
-        BotCommand("scan",     "rescan das bibliotecas (Jellyfin + Plex)"),
+        BotCommand("scan",     "rescan Jellyfin/Plex + sync listas Radarr/Sonarr"),
         BotCommand("legendas", "busca legendas wanted (Bazarr)"),
         BotCommand("claude",   "ativa/desativa o Claude"),
         BotCommand("model",    "modelo dos convidados (haiku/sonnet)"),
