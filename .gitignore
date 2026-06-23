@@ -12,6 +12,7 @@ config/nginx-proxy/*
 !config/nginx-proxy/conf.d
 config/nginx-proxy/conf.d/*
 !config/nginx-proxy/conf.d/default.conf
+!config/nginx-proxy/conf.d/projects.conf
 !config/pihole
 config/pihole/*
 !config/pihole/etc-dnsmasq.d
@@ -34,6 +35,11 @@ __pycache__/
 
 # ─── Ollama modelfiles locais (referenciam blobs por path absoluto) ──────────
 *.modelfile
+
+# ─── Projetos pessoais (conteúdo ignorado, template e README versionados) ────
+projects/*/
+!projects/_template/
+!projects/README.md
 
 # ─── Diversos ────────────────────────────────────────────────────────────────
 *.log

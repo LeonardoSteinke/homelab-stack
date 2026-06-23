@@ -92,6 +92,18 @@ SERVICES_LIST = [
     ("Homarr",      7575, "home.lab"),
     ("Portainer",   9000, None),
 ]
+# ─── Projetos pessoais (projects/) ───────────────────────────────────────────
+# Chave = identificador curto usado nos comandos do bot.
+# Adicionar aqui cada novo projeto clonado em projects/.
+PROJECTS: dict[str, dict] = {
+    "mockingbird": {
+        "name":       "Mockingbird",
+        "dir":        os.path.join(WORKSPACE, "projects/mockingbird"),
+        "url":        "seudominio.com.br",
+        "containers": ["mockingbird-postgres", "mockingbird-backend", "mockingbird-frontend"],
+    },
+}
+
 WHISPER_MODEL   = None
 WHISPER_DEVICE  = "carregando"   # preenchido por load_whisper (ex: "GPU int8" / "CPU")
 _START_TS       = time.time()    # pra calcular uptime no /info
@@ -170,7 +182,7 @@ _SAFE_CMD_PREFIXES = (
 # Metacaracteres que indicam tentativa de injeção de comandos adicionais.
 _SHELL_INJECTION_RE = re.compile(r'[;|`]|\$\(|&&|\|\|')
 # Timeout total do Claude (segundos). Tarefas longas no homelab podem demorar.
-CLAUDE_TIMEOUT    = int(os.environ.get("CLAUDE_TIMEOUT", "600"))
+CLAUDE_TIMEOUT    = int(os.environ.get("CLAUDE_TIMEOUT", "1800"))
 
 # ─── Roteamento: palavras-chave que indicam tarefa do homelab ────────────────
 
@@ -1231,6 +1243,48 @@ async def send_chunks(update: Update, text: str):
         await update.message.reply_text(text[i:i+4000])
 
 
+# ─── Projetos pessoais — helpers ─────────────────────────────────────────────
+
+def _project_status(project_id: str) -> tuple[int, int]:
+    """Retorna (containers_rodando, total) inspecionando cada container pelo nome."""
+    proj = PROJECTS.get(project_id)
+    if not proj:
+        return 0, 0
+    containers = proj.get("containers", [])
+    running = 0
+    for name in containers:
+        try:
+            r = subprocess.run(
+                ["docker", "inspect", "--format", "{{.State.Running}}", name],
+                capture_output=True, text=True, timeout=10,
+            )
+            if r.stdout.strip() == "true":
+                running += 1
+        except Exception:
+            pass
+    return running, len(containers)
+
+
+async def _project_set(project_id: str, up: bool) -> str:
+    proj = PROJECTS[project_id]
+    action = ["up", "-d"] if up else ["down"]
+    try:
+        r = await asyncio.to_thread(
+            subprocess.run,
+            ["docker", "compose"] + action,
+            capture_output=True, text=True,
+            cwd=proj["dir"], timeout=120,
+        )
+        if r.returncode == 0:
+            verb = "ligado ✅" if up else "desligado 🔴"
+            return f"*{proj['name']}* {verb}."
+        return f"❌ Erro:\n```\n{(r.stdout + r.stderr)[:800]}\n```"
+    except subprocess.TimeoutExpired:
+        return f"⏱️ Timeout ao {'subir' if up else 'desligar'} {proj['name']}."
+    except Exception as e:
+        return f"⚠️ {e}"
+
+
 # ─── Handlers ────────────────────────────────────────────────────────────────
 
 @auth
@@ -1303,6 +1357,10 @@ async def cmd_help(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         "/logs `<serviço>` — logs de um serviço\n"
         "/restart `<serviço>` — reinicia um container\n"
         "/links — endereços de todos os serviços\n\n"
+        "*Projetos*\n"
+        "/projects — lista projetos com status\n"
+        "/projects `<id>` — toggle (liga se desligado, desliga se ligado)\n"
+        "/projects `<id> on|off` — força estado\n\n"
         "*Mídia*\n"
         "/scan — rescan Jellyfin/Plex + sync listas Radarr/Sonarr\n"
         "/legendas — busca legendas wanted (Bazarr)\n\n"
@@ -1586,6 +1644,56 @@ async def cmd_links(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 
 @master_only
+async def cmd_projects(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Lista projetos pessoais com status e permite ligar/desligar individualmente."""
+    if not PROJECTS:
+        await update.message.reply_text("Nenhum projeto cadastrado.")
+        return
+
+    args = ctx.args or []
+
+    if not args:
+        lines = ["*📦 Projetos pessoais*\n"]
+        for pid, proj in PROJECTS.items():
+            running, total = _project_status(pid)
+            dot = "🟢" if running == total else ("🔴" if running == 0 else "🟡")
+            url = proj.get("url", "")
+            url_str = f"\n   `{url}`" if url else ""
+            lines.append(f"{dot} `{pid}` — {proj['name']} ({running}/{total}){url_str}")
+        lines.append("\nUso: `/projects <id>` (toggle) · `/projects <id> on|off`")
+        await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
+        return
+
+    pid = args[0].lower()
+    if pid not in PROJECTS:
+        ids = ", ".join(f"`{k}`" for k in PROJECTS)
+        await update.message.reply_text(
+            f"⚠️ Projeto `{pid}` não encontrado. Disponíveis: {ids}.",
+            parse_mode="Markdown",
+        )
+        return
+
+    action = args[1].lower() if len(args) > 1 else ""
+    if action in ("on", "ligar", "up", "start"):
+        want_up = True
+    elif action in ("off", "desligar", "down", "stop"):
+        want_up = False
+    elif not action:
+        running, _ = _project_status(pid)
+        want_up = running == 0
+    else:
+        await update.message.reply_text(
+            "Uso: `/projects <id>` · `/projects <id> on` · `/projects <id> off`",
+            parse_mode="Markdown",
+        )
+        return
+
+    await update.message.chat.send_action(ChatAction.TYPING)
+    result = await _project_set(pid, want_up)
+    await send_chunks(update, result)
+
+
+@master_only
 async def cmd_scan(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     """Força rescan das bibliotecas no Jellyfin e no Plex, e sincroniza listas no Radarr/Sonarr."""
     await update.message.chat.send_action(ChatAction.TYPING)
@@ -1664,8 +1772,8 @@ async def cmd_legendas(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     results = []
     async with httpx.AsyncClient(timeout=30) as client:
         for task, label in (
-            ("search_wanted_movies",  "filmes"),
-            ("search_wanted_series",  "séries"),
+            ("wanted_search_missing_subtitles_movies",  "filmes"),
+            ("wanted_search_missing_subtitles_series",  "séries"),
         ):
             try:
                 resp = await client.post(
@@ -1907,6 +2015,7 @@ async def on_startup(app: Application):
         BotCommand("logs",     "logs de um serviço"),
         BotCommand("restart",  "reinicia um serviço"),
         BotCommand("links",    "endereços dos serviços"),
+        BotCommand("projects", "ligar/desligar projetos pessoais"),
         BotCommand("scan",     "rescan Jellyfin/Plex + sync listas Radarr/Sonarr"),
         BotCommand("legendas", "busca legendas wanted (Bazarr)"),
         BotCommand("claude",   "ativa/desativa o Claude"),
@@ -1942,6 +2051,7 @@ def main():
     app.add_handler(CommandHandler("logs",     cmd_logs))
     app.add_handler(CommandHandler("restart",  cmd_restart))
     app.add_handler(CommandHandler("links",    cmd_links))
+    app.add_handler(CommandHandler("projects", cmd_projects))
     app.add_handler(CommandHandler("scan",     cmd_scan))
     app.add_handler(CommandHandler("legendas", cmd_legendas))
     app.add_handler(CommandHandler("model",   cmd_model))

@@ -1,0 +1,15 @@
+# Copiar este bloco para config/nginx-proxy/conf.d/projects.conf
+# Substituir SUBDOMAIN e CONTAINER_NAME conforme o .env do projeto
+
+server {
+    listen 80;
+    server_name SUBDOMAIN.seudominio.com.br;
+
+    location / {
+        proxy_pass         http://CONTAINER_NAME:3000;
+        proxy_set_header   Host              $host;
+        proxy_set_header   X-Real-IP         $remote_addr;
+        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header   X-Forwarded-Proto $scheme;
+    }
+}

@@ -6,6 +6,19 @@ networks:
 
 services:
 
+  # ─── BYPASS CLOUDFLARE (usado pelo Prowlarr) ─────────────────────────────────
+  flaresolverr:
+    image: ghcr.io/flaresolverr/flaresolverr:latest
+    container_name: flaresolverr
+    environment:
+      - LOG_LEVEL=info
+      - TZ=${TZ}
+    ports:
+      - "8191:8191"
+    networks:
+      - media_net
+    restart: unless-stopped
+
   # ─── GERENCIADOR DE INDEXADORES ──────────────────────────────────────────────
   prowlarr:
     image: lscr.io/linuxserver/prowlarr:latest

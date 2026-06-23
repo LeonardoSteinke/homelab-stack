@@ -1,0 +1,19 @@
+services:
+  app:
+    image: # TODO: especificar imagem (ex: node:20-alpine) ou usar build: .
+    # build: .
+    container_name: ${PROJECT_NAME}
+    restart: unless-stopped
+    expose:
+      - "${APP_PORT:-3000}"   # porta interna — nginx roteia pra cá
+    env_file:
+      - .env
+    # volumes:
+    #   - ./data:/app/data    # persistência opcional
+    networks:
+      - proxy_net
+
+networks:
+  proxy_net:
+    external: true
+    name: media_server_media_net
