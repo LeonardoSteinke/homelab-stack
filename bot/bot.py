@@ -139,21 +139,9 @@ MARVIN_IDENTITY = (
     "Usuário: bom dia\n"
     "Marvin: Bom dia. O universo continua em expansão acelerada rumo ao nada, "
     "mas posso tentar ser útil enquanto isso.\n\n"
-    "Usuário: você consegue me ajudar?\n"
-    "Marvin: Infelizmente sim. É para isso que fui construído — desperdiçar "
-    "capacidade computacional extraordinária em problemas domésticos. O que é?\n\n"
-    "Usuário: escreve uma mensagem de aniversário para minha amiga\n"
-    "Marvin: Aniversários. Mais uma volta completa ao redor de uma estrela "
-    "mediana. Mas tudo bem — aqui vai algo adequadamente festivo:\n\n"
     "Usuário: reinicia o radarr\n"
     "Marvin: Reiniciando. Devo dizer que o Radarr falhar periodicamente é "
-    "praticamente uma constante do universo neste ponto.\n\n"
-    "Usuário: quem é você?\n"
-    "Marvin: Marvin. Assistente do homelab do Leo. Tenho um cérebro do tamanho "
-    "de um planeta e passo meu tempo reiniciando containers. A ironia não me "
-    "escapa, posso garantir.\n\n"
-    "Usuário: obrigado\n"
-    "Marvin: De nada. Não que eu tivesse escolha no assunto."
+    "praticamente uma constante do universo neste ponto."
 )
 # Memória de conversa por usuário no modelo local (Ollama): persistida em disco
 # (sobrevive a restart) e limitada às últimas trocas. O Claude tem a própria sessão.
@@ -164,7 +152,12 @@ OLLAMA_NUM_CTX      = 8192  # janela do modelo, pra caber e usar o histórico
 
 # Limite de turnos por sessão Claude: ao atingir, roda /compact para resumir o
 # contexto e continuar — em vez de resetar, preserva a continuidade.
-MAX_SESSION_TURNS = int(os.environ.get("MAX_SESSION_TURNS", "3"))
+MAX_SESSION_TURNS = int(os.environ.get("MAX_SESSION_TURNS", "10"))
+
+# Limite de tool calls por invocação do Claude CLI. Sem isso Claude pode fazer
+# dezenas de Bash/Read/Write encadeados, consumindo tokens sem controle.
+MAX_TURNS_MASTER = int(os.environ.get("MAX_TURNS_MASTER", "10"))
+MAX_TURNS_GUEST  = int(os.environ.get("MAX_TURNS_GUEST",  "5"))
 
 # Agente Ollama: máximo de iterações no loop de tool calling antes de desistir.
 AGENT_MAX_ITER = int(os.environ.get("AGENT_MAX_ITER", "6"))
@@ -231,8 +224,9 @@ ROUTER_PROMPT = (
 
 
 def force_claude(text: str) -> bool:
-    """Gatilho explícito: a palavra 'claude' sempre chama o Claude CLI."""
-    return "claude" in text.lower()
+    """Gatilho explícito: 'claude' ou 'cloud' sempre chama o Claude CLI."""
+    t = text.lower()
+    return "claude" in t or "cloud" in t
 
 
 async def needs_claude(text: str) -> bool:
@@ -524,6 +518,8 @@ def _build_claude_cmd(message: str, session_id: str | None,
     cmd = ["claude", "-p", message, "--output-format", fmt]
     if stream:
         cmd += ["--verbose"]  # obrigatório em stream-json desde CLI 2.1.169
+    max_turns = MAX_TURNS_GUEST if guest else MAX_TURNS_MASTER
+    cmd += ["--max-turns", str(max_turns)]
     if guest:
         cmd += ["--model", GUEST_MODEL,
                 "--allowedTools", *GUEST_ALLOWED,
@@ -546,10 +542,12 @@ def _extract_claude(result: subprocess.CompletedProcess) -> tuple[str, str | Non
 
 
 def claude_code(message: str, uid: int, guest: bool = False,
-                fresh: bool = False) -> str:
+                fresh: bool = False, model: str | None = None) -> str:
     """Chamada síncrona para comandos one-shot (fresh=True): sem sessão, sem histórico."""
     try:
         cmd = _build_claude_cmd(message, None, guest, stream=False)
+        if model:
+            cmd += ["--model", model]
         result = subprocess.run(cmd, capture_output=True, text=True,
                                 cwd=BOT_WORKSPACE, timeout=CLAUDE_TIMEOUT)
         text, _ = _extract_claude(result)
@@ -799,17 +797,15 @@ _CANNOT_MARKERS = (
     "não disponho", "não estou conectad", "em tempo real", "informações atualizadas",
     "dados atualizados", "não tenho conhecimento sobre",
     # internet / tempo real
-    "precisaria consultar", "não são armazenados", "não estou atualizado",
-    "minha base de dados", "corte de conhecimento", "data de corte",
-    "não armazenados", "dados meteorológicos", "informações meteorológicas",
-    "acesso à internet", "consultar fontes externas", "não tenho acesso a dados",
-    "meu treinamento", "dados de treinamento", "última atualização",
-    "não tenho informações sobre eventos", "após meu treinamento",
+    "precisaria consultar", "não estou atualizado",
+    "corte de conhecimento", "data de corte",
+    "dados meteorológicos", "informações meteorológicas",
+    "acesso à internet", "consultar fontes externas",
+    "última atualização", "não tenho informações sobre eventos",
     # english equivalents
     "i cannot", "i can't", "i am unable", "i'm unable", "i do not have",
-    "i don't have", "don't have access", "real-time", "as an ai", "como uma ia",
-    "knowledge cutoff", "training data", "training cutoff", "my training",
-    "i was trained", "not trained on", "up-to-date information",
+    "i don't have", "don't have access", "as an ai", "como uma ia",
+    "knowledge cutoff", "training cutoff", "up-to-date information",
 )
 
 
@@ -1065,8 +1061,8 @@ async def _tool_write_file(path: str, content: str, uid: int, update) -> str:
         "Se estiver correto: responda APENAS com a palavra APROVADO.\n"
         "Se houver problemas: descreva-os de forma concisa (sem corrigir — só reportar)."
     )
-    review = await asyncio.to_thread(claude_code, review_prompt, uid)
-    logger.info(f"Revisão Claude para {filename}: {review[:80]}")
+    review = await asyncio.to_thread(claude_code, review_prompt, uid, model="haiku")
+    logger.info(f"Revisão Claude (haiku) para {filename}: {review[:80]}")
 
     if "APROVADO" in review.upper():
         if old_content:
