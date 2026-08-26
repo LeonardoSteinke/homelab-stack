@@ -84,6 +84,17 @@ systemctl --user status telegram-bot
 
 **Atenção:** erro de sintaxe causa crash-loop a cada 10s. Sempre conferir logs após restart.
 
+### Auth do Claude CLI
+
+O OAuth do CLI expira e, quando o refresh falha, ele **zera** os tokens em
+`~/.claude/.credentials.json` (`accessToken`/`refreshToken` viram `""`). O bot detecta isso em
+três pontos: no boot, num job a cada 30 min e em cada chamada ao CLI (`error:
+"authentication_failed"` no stream, `is_error` + texto no `result`). Avisa o master no Telegram
+(1 aviso a cada 24 horas) e o estado aparece em `/info`.
+
+Renovar exige login interativo no host, como `homelab`: `claude` → `/login`. Não precisa reiniciar
+o bot — o CLI é um subprocesso novo a cada chamada.
+
 ### Tiers de acesso
 
 - **Master** (`TELEGRAM_USER_ID`): tudo, Claude com `--dangerously-skip-permissions`

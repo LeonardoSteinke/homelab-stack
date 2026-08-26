@@ -1,0 +1,73 @@
+groups:
+  - name: homelab
+    rules:
+      - alert: MonitoringTargetDown
+        expr: up == 0
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Alvo de monitoramento indisponível"
+          description: "{{ $labels.job }} / {{ $labels.instance }} está sem coleta há mais de 3 minutos."
+
+      - alert: ApplicationEndpointDown
+        expr: probe_success == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Aplicação indisponível"
+          description: "{{ $labels.instance }} falhou nas verificações HTTP por mais de 2 minutos."
+
+      - alert: HostDiskWarning
+        expr: 100 * (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"}) > 80
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Disco acima de 80%"
+          description: '{{ $labels.mountpoint }} está com {{ $value | printf "%.1f" }}% de uso.'
+
+      - alert: HostDiskCritical
+        expr: 100 * (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"}) > 90
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Disco acima de 90%"
+          description: '{{ $labels.mountpoint }} está com {{ $value | printf "%.1f" }}% de uso.'
+
+      - alert: HostMemoryHigh
+        expr: 100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 90
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Memória do host acima de 90%"
+          description: "Uso de memória permanece elevado há 10 minutos."
+
+      - alert: HostCpuHigh
+        expr: 100 * (1 - avg without(cpu) (rate(node_cpu_seconds_total{mode="idle"}[5m]))) > 90
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "CPU do host acima de 90%"
+          description: "CPU permanece elevada há 15 minutos."
+
+      - alert: ContainerRestarted
+        expr: changes(container_start_time_seconds{name!=""}[15m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Container reiniciado"
+          description: "{{ $labels.name }} reiniciou nos últimos 15 minutos."
+
+      - alert: EssentialContainerMissing
+        expr: absent(container_last_seen{name="nginx-proxy"}) or absent(container_last_seen{name="nextcloud"}) or absent(container_last_seen{name="jellyfin"})
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Container essencial ausente"
+          description: "Um container essencial deixou de aparecer no cAdvisor."

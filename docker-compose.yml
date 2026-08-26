@@ -1,8 +1,25 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 networks:
   media_net:
     driver: bridge
   nextcloud_net:
     driver: bridge
+  observability_net:
+    driver: bridge
+
+volumes:
+  prometheus_data:
+  alertmanager_data:
+  loki_data:
+  alloy_data:
+  grafana_data:
+  postgres_lab_data:
+
 
 services:
 
@@ -18,6 +35,7 @@ services:
     networks:
       - media_net
     restart: unless-stopped
+    logging: *default-logging
 
   # ─── GERENCIADOR DE INDEXADORES ──────────────────────────────────────────────
   prowlarr:
@@ -34,6 +52,7 @@ services:
     networks:
       - media_net
     restart: unless-stopped
+    logging: *default-logging
 
   # ─── FILMES ──────────────────────────────────────────────────────────────────
   radarr:
@@ -54,6 +73,7 @@ services:
     depends_on:
       - prowlarr
     restart: unless-stopped
+    logging: *default-logging
 
   # ─── SÉRIES ──────────────────────────────────────────────────────────────────
   sonarr:
@@ -74,6 +94,7 @@ services:
     depends_on:
       - prowlarr
     restart: unless-stopped
+    logging: *default-logging
 
   # ─── MÚSICAS ─────────────────────────────────────────────────────────────────
   lidarr:
@@ -94,6 +115,7 @@ services:
     depends_on:
       - prowlarr
     restart: unless-stopped
+    logging: *default-logging
 
   # ─── LEGENDAS AUTOMÁTICAS ────────────────────────────────────────────────────
   bazarr:
@@ -115,6 +137,7 @@ services:
       - radarr
       - sonarr
     restart: unless-stopped
+    logging: *default-logging
 
   # ─── DOWNLOAD (TORRENT) ──────────────────────────────────────────────────────
   qbittorrent:
@@ -135,6 +158,7 @@ services:
     networks:
       - media_net
     restart: unless-stopped
+    logging: *default-logging
 
   # ─── MEDIA SERVER ────────────────────────────────────────────────────────────
   jellyfin:
@@ -164,6 +188,7 @@ services:
     networks:
       - media_net
     restart: unless-stopped
+    logging: *default-logging
 
   # ─── PROXY REVERSO HTTPS ─────────────────────────────────────────────────────
   nginx-proxy:
@@ -182,6 +207,7 @@ services:
       - nextcloud_net
       - media_net
     restart: unless-stopped
+    logging: *default-logging
 
   # ─── BANCO DE DADOS (NEXTCLOUD) ─────────────────────────────────────────────
   nextcloud_db:
@@ -197,6 +223,30 @@ services:
     networks:
       - nextcloud_net
     restart: unless-stopped
+    logging: *default-logging
+
+  # ─── POSTGRESQL DE TESTES (SOB DEMANDA, VIA TAILSCALE) ──────────────────────
+  postgres_lab:
+    image: postgres:17
+    container_name: postgres_lab
+    profiles: ["manual"]
+    environment:
+      - POSTGRES_DB=${POSTGRES_LAB_DB}
+      - POSTGRES_USER=${POSTGRES_LAB_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_LAB_PASSWORD}
+    volumes:
+      - postgres_lab_data:/var/lib/postgresql/data
+    ports:
+      - "${TAILSCALE_IP}:5432:5432"
+    networks:
+      - media_net
+    restart: "no"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    logging: *default-logging
 
   # ─── DRIVE SELF-HOSTED ───────────────────────────────────────────────────────
   nextcloud:
@@ -223,6 +273,7 @@ services:
     networks:
       - nextcloud_net
     restart: unless-stopped
+    logging: *default-logging
 
   # ─── DNS COM BLOQUEIO DE ADS ─────────────────────────────────────────────────
   pihole:
@@ -247,6 +298,7 @@ services:
     networks:
       - media_net
     restart: unless-stopped
+    logging: *default-logging
 
   # ─── PLEX MEDIA SERVER ───────────────────────────────────────────────────────
   plex:
@@ -267,6 +319,7 @@ services:
     networks:
       - media_net
     restart: unless-stopped
+    logging: *default-logging
 
   # ─── DASHBOARD VISUAL ────────────────────────────────────────────────────────
   homarr:
@@ -287,12 +340,14 @@ services:
       - media_net
       - nextcloud_net
     restart: unless-stopped
+    logging: *default-logging
 
   # ─── ACESSO EXTERNO SEGURO (Cloudflare Tunnel) ───────────────────────────────
   # Gere o token em: dash.cloudflare.com → Zero Trust → Networks → Tunnels
   cloudflared:
     image: cloudflare/cloudflared:latest
     container_name: cloudflared
+    profiles: ["cloudflare"]
     command: tunnel --no-autoupdate run
     environment:
       - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}
@@ -300,6 +355,7 @@ services:
       - media_net
       - nextcloud_net
     restart: unless-stopped
+    logging: *default-logging
 
   # ─── GERENCIADOR VISUAL DE CONTAINERS ────────────────────────────────────────
   portainer:
@@ -313,6 +369,7 @@ services:
     networks:
       - media_net
     restart: unless-stopped
+    logging: *default-logging
 
   # ─── LLM LOCAL (usado pelo bot Telegram rodando no host) ────────────────────
   ollama:
@@ -329,3 +386,136 @@ services:
     networks:
       - media_net
     restart: unless-stopped
+    logging: *default-logging
+  # ─── OBSERVABILIDADE ───────────────────────────────────────────────────────
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=8GB
+      - --web.enable-lifecycle
+    volumes:
+      - ./observability/prometheus:/etc/prometheus:ro
+      - prometheus_data:/prometheus
+    expose: ["9090"]
+    networks: [observability_net, media_net, nextcloud_net]
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on: [alertmanager, node-exporter, cadvisor, blackbox-exporter]
+
+  alertmanager:
+    image: prom/alertmanager:latest
+    container_name: alertmanager
+    entrypoint: ["/bin/sh", "/etc/alertmanager/entrypoint.sh"]
+    environment:
+      - TELEGRAM_TOKEN=${TELEGRAM_TOKEN}
+      - TELEGRAM_USER_ID=${TELEGRAM_USER_ID}
+    volumes:
+      - ./observability/alertmanager:/etc/alertmanager:ro
+      - alertmanager_data:/alertmanager
+    user: "0:0"
+    expose: ["9093"]
+    networks: [observability_net]
+    restart: unless-stopped
+    logging: *default-logging
+
+  loki:
+    image: grafana/loki:latest
+    container_name: loki
+    command: -config.file=/etc/loki/loki.yml
+    volumes:
+      - ./observability/loki:/etc/loki:ro
+      - loki_data:/var/loki
+    expose: ["3100"]
+    networks: [observability_net]
+    user: "0:0"
+    restart: unless-stopped
+    logging: *default-logging
+
+  alloy:
+    image: grafana/alloy:latest
+    container_name: alloy
+    command:
+      - run
+      - --storage.path=/var/lib/alloy/data
+      - --server.http.listen-addr=0.0.0.0:12345
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./observability/alloy:/etc/alloy:ro
+      - alloy_data:/var/lib/alloy/data
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/log/journal:/var/log/journal:ro
+      - /run/log/journal:/run/log/journal:ro
+      - /etc/machine-id:/etc/machine-id:ro
+    expose: ["12345"]
+    networks: [observability_net]
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on: [loki]
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD__FILE=/run/secrets/grafana-admin-password
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_AUTH_ANONYMOUS_ENABLED=false
+      - GF_SERVER_DOMAIN=grafana.lab
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+      - ./observability/secrets/grafana_admin_password:/run/secrets/grafana-admin-password:ro
+    ports:
+      - "${LOCAL_IP}:3001:3000"
+      - "${TAILSCALE_IP}:3001:3000"
+    networks: [observability_net, media_net]
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on: [prometheus, loki]
+
+  node-exporter:
+    image: prom/node-exporter:latest
+    container_name: node-exporter
+    command:
+      - --path.rootfs=/host
+      - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)
+    pid: host
+    volumes:
+      - /:/host:ro,rslave
+    expose: ["9100"]
+    networks: [observability_net]
+    restart: unless-stopped
+    logging: *default-logging
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:latest
+    container_name: cadvisor
+    privileged: true
+    devices:
+      - /dev/kmsg:/dev/kmsg
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+      - /dev/disk:/dev/disk:ro
+    expose: ["8080"]
+    networks: [observability_net]
+    restart: unless-stopped
+    logging: *default-logging
+
+  blackbox-exporter:
+    image: prom/blackbox-exporter:latest
+    container_name: blackbox-exporter
+    command: --config.file=/etc/blackbox/blackbox.yml
+    volumes:
+      - ./observability/blackbox:/etc/blackbox:ro
+    expose: ["9115"]
+    networks: [observability_net, media_net, nextcloud_net]
+    restart: unless-stopped
+    logging: *default-logging

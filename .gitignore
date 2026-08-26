@@ -42,6 +42,9 @@ projects/*/
 !projects/README.md
 
 # ─── Diversos ────────────────────────────────────────────────────────────────
+# Segredos gerados localmente para observabilidade
+observability/secrets/
+
 *.log
 *.bak
 # Credenciais Cloudflare Tunnel: manter ~/.cloudflared/ fora do repo

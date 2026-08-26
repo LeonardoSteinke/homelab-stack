@@ -66,7 +66,7 @@ Liberar convidado: ele manda `/id`, te passa o número, você roda `/allow <id>`
 (vale na hora e salva no `.env`). Remover: `/deny <id>` (tira o acesso na hora,
 apaga o contexto dele e atualiza o `.env`). Comandos master: `/status`,
 `/logs <svc>`, `/restart <svc>`, `/model`, `/info`, `/reset`, `/allow <id>`,
-`/deny <id>`, `/reboot`.
+`/deny <id>`, `/banco [on|off|status]`, `/rede`, `/reboot`.
 
 `/model haiku|sonnet|opus` troca o modelo Claude **dos convidados** (salvo em
 `GUEST_MODEL` no `.env`); o master sempre usa o padrão do CLI. `/info` mostra

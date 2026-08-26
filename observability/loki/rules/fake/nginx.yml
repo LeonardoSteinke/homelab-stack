@@ -1,0 +1,29 @@
+groups:
+  - name: nginx-security
+    interval: 1m
+    rules:
+      - alert: WebRequestFlood
+        expr: sum by (remote_addr, host) (count_over_time({container="nginx-proxy"} | json | __error__="" [1m])) > 180
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Volume anormal de requisições"
+          description: "O IP {{ $labels.remote_addr }} excedeu 180 requisições/min em {{ $labels.host }}."
+
+      - alert: WebAuthenticationFailures
+        expr: sum by (remote_addr, host) (count_over_time({container="nginx-proxy"} | json | __error__="" | status=~"401|403|429" [5m])) > 30
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Muitas respostas de bloqueio/autenticação"
+          description: "O IP {{ $labels.remote_addr }} gerou mais de 30 respostas 401/403/429 em 5 minutos."
+
+      - alert: WebScannerDetected
+        expr: sum by (remote_addr, host) (count_over_time({container="nginx-proxy"} |~ "(\\.env|\\.git|wp-login|xmlrpc\\.php|phpmyadmin)" | json | __error__="" [5m])) > 5
+        labels:
+          severity: critical
+        annotations:
+          summary: "Scanner web detectado"
+          description: "O IP {{ $labels.remote_addr }} está procurando caminhos sensíveis em {{ $labels.host }}."

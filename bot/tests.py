@@ -27,7 +27,7 @@ import bot  # noqa: E402
 
 
 def run_async(coro):
-    return asyncio.get_event_loop().run_until_complete(coro)
+    return asyncio.run(coro)
 
 
 # ─── Segurança ────────────────────────────────────────────────────────────────
@@ -353,6 +353,96 @@ class TestToolSecurity(unittest.IsolatedAsyncioTestCase):
             )
             result = await bot._tool_docker_restart("xyz")
         self.assertIn("❌", result)
+
+
+# ─── Autenticação do Claude CLI ───────────────────────────────────────────────
+
+class TestClaudeAuthDetection(unittest.TestCase):
+    """Quando o OAuth do CLI morre, o bot precisa dizer isso — não devolver o
+    texto do erro como se fosse resposta, nem 'Claude não retornou saída'."""
+
+    # Texto exato emitido pelo CLI 2.1.219 com os tokens zerados.
+    CLI_ERROR = "Failed to authenticate: OAuth session expired and could not be refreshed"
+
+    def test_detects_real_cli_error(self):
+        self.assertTrue(bot._is_auth_error(self.CLI_ERROR))
+
+    def test_ignores_normal_answers(self):
+        for text in ["Os containers estão todos no ar", "", None,
+                     "Falha ao autenticar no Radarr"]:
+            with self.subTest(text=text):
+                self.assertFalse(bot._is_auth_error(text))
+
+    def _state_with(self, content):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            f.write(content)
+            path = f.name
+        original = bot.CLAUDE_CREDS_FILE
+        bot.CLAUDE_CREDS_FILE = path
+        try:
+            return bot._claude_auth_state()
+        finally:
+            bot.CLAUDE_CREDS_FILE = original
+            os.unlink(path)
+
+    def test_empty_tokens_is_broken(self):
+        ok, reason = self._state_with(
+            '{"claudeAiOauth":{"accessToken":"","refreshToken":"","expiresAt":0}}')
+        self.assertFalse(ok)
+        self.assertIn("zerados", reason)
+
+    def test_valid_tokens_ok(self):
+        ok, _ = self._state_with(
+            '{"claudeAiOauth":{"accessToken":"a","refreshToken":"r","expiresAt":9999999999999}}')
+        self.assertTrue(ok)
+
+    def test_expired_but_refreshable_is_ok(self):
+        """accessToken vencido é rotina: o CLI renova com o refreshToken."""
+        ok, _ = self._state_with(
+            '{"claudeAiOauth":{"accessToken":"a","refreshToken":"r","expiresAt":1000}}')
+        self.assertTrue(ok)
+
+    def test_missing_file_is_broken(self):
+        original = bot.CLAUDE_CREDS_FILE
+        bot.CLAUDE_CREDS_FILE = "/nao/existe/credentials.json"
+        try:
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("ANTHROPIC_API_KEY", None)
+                ok, _ = bot._claude_auth_state()
+        finally:
+            bot.CLAUDE_CREDS_FILE = original
+        self.assertFalse(ok)
+
+    def test_unreadable_file_does_not_cry_wolf(self):
+        ok, _ = self._state_with("isso não é json")
+        self.assertTrue(ok)
+
+    def test_oneshot_returns_auth_message(self):
+        with patch("subprocess.run") as mock_run:
+            mock_run.return_value = MagicMock(
+                stdout='{"is_error":true,"result":"%s"}' % self.CLI_ERROR,
+                stderr="", returncode=1,
+            )
+            result = bot.claude_code("oi", uid=99999)
+        self.assertEqual(result, bot.AUTH_BROKEN_MSG)
+
+    def test_alert_respects_cooldown(self):
+        sent = []
+
+        class FakeBot:
+            async def send_message(self, mid, text, **kw):
+                sent.append(mid)
+
+        original = bot._last_auth_alert
+        bot._last_auth_alert = 0.0
+        try:
+            run_async(bot.alert_auth_broken(FakeBot(), "teste"))
+            self.assertEqual(len(sent), 1)
+            run_async(bot.alert_auth_broken(FakeBot(), "teste"))
+            self.assertEqual(len(sent), 1, "segundo aviso deveria ser silenciado")
+        finally:
+            bot._last_auth_alert = original
 
 
 # ─── Ponto de entrada ─────────────────────────────────────────────────────────

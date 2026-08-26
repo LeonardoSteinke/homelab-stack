@@ -68,9 +68,18 @@ Acesso e administração por cima de tudo: **Tailscale** (VPN) + nomes **`.lab`*
 | **Portainer** | Gerência de containers | — |
 | **Ollama** | LLM local (usado pelo bot) | — |
 | **nginx-proxy** | Proxy reverso (`.lab`) | — |
-| **cloudflared** | Cloudflare Tunnel (opcional) | — |
+| **cloudflared** | Cloudflare Tunnel opcional (`systemd` no host ou perfil Docker) | — |
+| **Grafana + Prometheus + Loki** | Métricas, logs e alertas | `grafana.lab` |
 
 Fora do compose, rodando no host: o **bot Marvin** e o **Tailscale**.
+
+Os alertas de indisponibilidade, CPU, memória, disco, reinícios e atividade web
+suspeita são agrupados pelo Alertmanager e enviados ao chat master do Telegram.
+Veja [`observability/README.md`](observability/README.md).
+
+O container `cloudflared` fica fora da subida padrão para não conflitar com o
+serviço `cloudflared` instalado no host. Para usar a versão Docker, configure
+`CLOUDFLARE_TUNNEL_TOKEN` e execute `docker compose --profile cloudflare up -d cloudflared`.
 
 ---
 

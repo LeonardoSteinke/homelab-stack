@@ -23,6 +23,24 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+
+# O token faz parte da URL da API Telegram; nunca permita que chegue ao journal.
+class _SecretRedactionFilter(logging.Filter):
+    _token = os.environ.get("TELEGRAM_TOKEN", "")
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.getMessage()
+        if self._token:
+            record.msg = message.replace(self._token, "<TELEGRAM_TOKEN_REDACTED>")
+            record.args = ()
+        return True
+
+
+for _handler in logging.getLogger().handlers:
+    _handler.addFilter(_SecretRedactionFilter())
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+
 # ─── Config via variáveis de ambiente ────────────────────────────────────────
 
 TELEGRAM_TOKEN  = os.environ["TELEGRAM_TOKEN"]
@@ -101,6 +119,12 @@ PROJECTS: dict[str, dict] = {
         "dir":        os.path.join(WORKSPACE, "projects/mockingbird"),
         "url":        "seudominio.com.br",
         "containers": ["mockingbird-postgres", "mockingbird-backend", "mockingbird-frontend"],
+    },
+    "timetracker": {
+        "name":       "TimeTracker",
+        "dir":        os.path.join(WORKSPACE, "projects/timetracker"),
+        "url":        "timetracker.seudominio.com.br",
+        "containers": ["timetracker"],
     },
 }
 
@@ -512,6 +536,83 @@ GUEST_SYSTEM = (
 )
 
 
+# ─── Autenticação do Claude CLI ──────────────────────────────────────────────
+# O OAuth do CLI expira e, quando o refresh falha, ele zera os tokens do
+# .credentials.json. Sem detecção, toda chamada volta como "Claude não retornou
+# saída" (streaming) ou com o próprio texto do erro fingindo ser resposta.
+
+CLAUDE_CREDS_FILE = os.path.expanduser("~/.claude/.credentials.json")
+
+# Frases do CLI quando a credencial não vale mais.
+_AUTH_ERROR_MARKERS = (
+    "failed to authenticate",
+    "oauth session expired",
+    "oauth token has expired",
+    "please run /login",
+    "invalid api key",
+    "authentication_failed",
+    "invalid bearer token",
+)
+
+# Sem parse_mode: send_chunks manda texto puro e o alerta usa o mesmo texto.
+AUTH_BROKEN_MSG = (
+    "🔐 Claude desautenticado — o OAuth do CLI expirou e o refresh falhou.\n"
+    "Nenhuma resposta do Claude funciona até renovar. No host, como o usuário do bot:\n\n"
+    "    claude        (e dentro da sessão) /login\n\n"
+    "Até lá tudo cai no Ollama."
+)
+
+_AUTH_ALERT_COOLDOWN = 86400  # 24h entre avisos, senão vira spam no Telegram
+_last_auth_alert = 0.0
+
+
+def _is_auth_error(text: str | None) -> bool:
+    t = (text or "").lower()
+    return any(m in t for m in _AUTH_ERROR_MARKERS)
+
+
+def _claude_auth_state() -> tuple[bool, str]:
+    """Checa as credenciais locais sem gastar token. Retorna (ok, motivo).
+
+    Não olha `expiresAt`: access token vencido é normal — o CLI renova sozinho.
+    O sinal real de quebra é o arquivo sumir ou os tokens virarem string vazia,
+    que é o estado deixado por um refresh malsucedido."""
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        return True, "ANTHROPIC_API_KEY"
+    try:
+        with open(CLAUDE_CREDS_FILE) as f:
+            oauth = (json.load(f) or {}).get("claudeAiOauth") or {}
+    except FileNotFoundError:
+        return False, "credenciais ausentes"
+    except Exception as e:
+        return True, f"não verificável ({e})"  # erro de leitura não é prova de quebra
+    if not oauth.get("accessToken") or not oauth.get("refreshToken"):
+        return False, "tokens zerados (refresh falhou)"
+    return True, "ok"
+
+
+async def alert_auth_broken(bot, reason: str):
+    """Loga e avisa o(s) master(s) que o Claude está desautenticado."""
+    global _last_auth_alert
+    logger.error(f"Claude desautenticado: {reason}")
+    now = time.time()
+    if now - _last_auth_alert < _AUTH_ALERT_COOLDOWN:
+        return
+    _last_auth_alert = now
+    for mid in MASTER_IDS:
+        try:
+            await bot.send_message(mid, AUTH_BROKEN_MSG)
+        except Exception as e:
+            logger.warning(f"Falha ao avisar master {mid} sobre auth: {e}")
+
+
+async def check_claude_auth(ctx: ContextTypes.DEFAULT_TYPE):
+    """Job periódico: pega a quebra mesmo sem ninguém falar com o bot."""
+    ok, reason = _claude_auth_state()
+    if not ok:
+        await alert_auth_broken(ctx.bot, reason)
+
+
 def _build_claude_cmd(message: str, session_id: str | None,
                       guest: bool, stream: bool = False) -> list[str]:
     fmt = "stream-json" if stream else "json"
@@ -551,6 +652,9 @@ def claude_code(message: str, uid: int, guest: bool = False,
         result = subprocess.run(cmd, capture_output=True, text=True,
                                 cwd=BOT_WORKSPACE, timeout=CLAUDE_TIMEOUT)
         text, _ = _extract_claude(result)
+        if _is_auth_error(text) or _is_auth_error(result.stderr):
+            logger.error(f"Claude desautenticado (one-shot): {text[:120]}")
+            return AUTH_BROKEN_MSG
         return text or "Claude não retornou saída."
     except FileNotFoundError:
         return "⚠️ `claude` CLI não encontrado. Execute: sudo npm install -g @anthropic-ai/claude-code"
@@ -612,6 +716,9 @@ async def _run_streaming(message: str, session_id: str | None,
     new_sid = None
     last_edit = 0.0
     tool_lines: list[str] = []
+    auth_failed = False
+    stderr_buf = b""
+    stderr_task = None
 
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -623,8 +730,14 @@ async def _run_streaming(message: str, session_id: str | None,
             "⚙️ _Deixa eu ver isso..._", parse_mode="Markdown",
         )
 
+        async def _drain_stderr():
+            nonlocal stderr_buf
+            stderr_buf = await proc.stderr.read()  # sem isso o pipe pode encher e travar
+
+        stderr_task = asyncio.ensure_future(_drain_stderr())
+
         async def _consume():
-            nonlocal final_text, new_sid, last_edit
+            nonlocal final_text, new_sid, last_edit, auth_failed
             async for raw in proc.stdout:
                 line = raw.decode().strip()
                 if not line:
@@ -635,7 +748,13 @@ async def _run_streaming(message: str, session_id: str | None,
                     continue
                 etype = event.get("type")
                 if etype == "assistant":
+                    # O CLI marca a falha de auth num "assistant" sintético.
+                    if event.get("error") == "authentication_failed":
+                        auth_failed = True
                     for block in event.get("message", {}).get("content", []):
+                        if (event.get("is_api_error_message")
+                                and _is_auth_error(block.get("text"))):
+                            auth_failed = True
                         if block.get("type") != "tool_use":
                             continue
                         tool_lines.append(
@@ -655,9 +774,17 @@ async def _run_streaming(message: str, session_id: str | None,
                 elif etype == "result":
                     final_text = event.get("result", "")
                     new_sid = event.get("session_id")
+                    if event.get("is_error") and _is_auth_error(final_text):
+                        auth_failed = True
 
         await asyncio.wait_for(_consume(), timeout=CLAUDE_TIMEOUT)
         await proc.wait()
+        try:
+            await asyncio.wait_for(stderr_task, timeout=5)
+        except Exception:
+            pass
+        if _is_auth_error(stderr_buf.decode(errors="replace")):
+            auth_failed = True
 
     except asyncio.TimeoutError:
         try:
@@ -669,11 +796,21 @@ async def _run_streaming(message: str, session_id: str | None,
         logger.error(f"Erro no streaming Claude: {e}")
         return f"⚠️ Erro ao chamar Claude: {e}", None
     finally:
+        if stderr_task:
+            stderr_task.cancel()
         if thinking_msg:
             try:
                 await thinking_msg.delete()
             except Exception:
                 pass
+
+    if auth_failed:
+        # Sessão não é salva: veio de uma execução que nunca falou com a API.
+        try:
+            await alert_auth_broken(update.get_bot(), "CLI recusou autenticação")
+        except Exception as e:
+            logger.warning(f"Falha ao alertar sobre auth: {e}")
+        return AUTH_BROKEN_MSG, None
 
     return final_text, new_sid
 
@@ -994,6 +1131,39 @@ async def _tool_docker_restart(service: str) -> str:
         return f"❌ Erro ao reiniciar {service}:\n{r.stderr}"
     except Exception as e:
         return f"Erro: {e}"
+
+
+async def _postgres_lab_running() -> bool:
+    """Retorna True apenas quando o PostgreSQL de testes está rodando."""
+    try:
+        r = await asyncio.to_thread(
+            subprocess.run,
+            ["docker", "inspect", "-f", "{{.State.Running}}", "postgres_lab"],
+            capture_output=True, text=True, timeout=10,
+        )
+        return r.returncode == 0 and r.stdout.strip() == "true"
+    except Exception:
+        return False
+
+
+async def _postgres_lab_set(want_up: bool) -> str:
+    """Liga/desliga o PostgreSQL manual sem afetar o restante da stack."""
+    cmd = (["docker", "compose", "--profile", "manual", "up", "-d", "postgres_lab"]
+           if want_up else ["docker", "compose", "stop", "postgres_lab"])
+    try:
+        r = await asyncio.to_thread(
+            subprocess.run,
+            cmd, capture_output=True, text=True, cwd=WORKSPACE, timeout=120,
+        )
+        if r.returncode != 0:
+            detail = (r.stderr or r.stdout).strip()[:1500]
+            return f"❌ Não consegui {'ligar' if want_up else 'desligar'} o banco:\n{detail}"
+        return ("🟢 PostgreSQL de testes ligado. Acesso pela Tailscale na porta `5432`."
+                if want_up else "🔴 PostgreSQL de testes desligado. Os dados foram preservados.")
+    except subprocess.TimeoutExpired:
+        return "⏱️ O comando do banco excedeu o tempo limite. Confira com `/banco status`."
+    except Exception as e:
+        return f"❌ Erro ao controlar o banco: {e}"
 
 
 async def _tool_run_bash(command: str) -> str:
@@ -1352,6 +1522,8 @@ async def cmd_help(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         "/status — status dos containers\n"
         "/logs `<serviço>` — logs de um serviço\n"
         "/restart `<serviço>` — reinicia um container\n"
+        "/banco — liga/desliga o PostgreSQL de testes\n"
+        "/banco `on|off|status` — controla ou consulta o banco\n"
         "/links — endereços de todos os serviços\n\n"
         "*Projetos*\n"
         "/projects — lista projetos com status\n"
@@ -1359,7 +1531,8 @@ async def cmd_help(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         "/projects `<id> on|off` — força estado\n\n"
         "*Mídia*\n"
         "/scan — rescan Jellyfin/Plex + sync listas Radarr/Sonarr\n"
-        "/legendas — busca legendas wanted (Bazarr)\n\n"
+        "/legendas — busca legendas wanted (Bazarr)\n"
+        "/rede — mede internet e detecta cabo/WiFi\n\n"
         "*Bot*\n"
         "/info — detalhes e estado do bot\n"
         "/claude — ativa/desativa o Claude (toggle)\n"
@@ -1627,6 +1800,38 @@ async def cmd_restart(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 
 @master_only
+async def cmd_banco(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Liga, desliga ou consulta o PostgreSQL de testes sob demanda."""
+    action = ctx.args[0].lower() if ctx.args else "toggle"
+    running = await _postgres_lab_running()
+
+    if action in ("status", "estado"):
+        status = "🟢 ligado" if running else "🔴 desligado"
+        await update.message.reply_text(f"PostgreSQL de testes: {status}.")
+        return
+    if action in ("on", "ligar", "up", "start"):
+        want_up = True
+    elif action in ("off", "desligar", "down", "stop"):
+        want_up = False
+    elif action == "toggle":
+        want_up = not running
+    else:
+        await update.message.reply_text(
+            "Uso: `/banco` · `/banco on` · `/banco off` · `/banco status`",
+            parse_mode="Markdown",
+        )
+        return
+
+    if running == want_up:
+        await update.message.reply_text(
+            "🟢 O banco já está ligado." if running else "🔴 O banco já está desligado."
+        )
+        return
+    await update.message.chat.send_action(ChatAction.TYPING)
+    await send_chunks(update, await _postgres_lab_set(want_up))
+
+
+@master_only
 async def cmd_links(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     lines = ["*🖥️ Endereços dos serviços*\n"]
     for name, port, lab in SERVICES_LIST:
@@ -1873,6 +2078,8 @@ async def cmd_info(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         t = v.get("turns", 0) if isinstance(v, dict) else 0
         turns_info.append(f"`{uid_str}`:{t}/{MAX_SESSION_TURNS}")
     turns_str = " · ".join(turns_info) if turns_info else "nenhuma"
+    auth_ok, auth_reason = _claude_auth_state()
+    auth_str = "✅ autenticado" if auth_ok else f"🔐 desautenticado — {auth_reason}"
     await update.message.reply_text(
         f"👾 *{BOT_NAME}* — assistente do homelab\n\n"
         f"*Modelos*\n"
@@ -1884,6 +2091,7 @@ async def cmd_info(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         f"• Masters: {len(MASTER_IDS)} · Convidados: {len(GUEST_IDS)}\n\n"
         f"*Estado*\n"
         f"• Claude: {'✅ ativado' if CLAUDE_ENABLED else '⛔ desativado (master pode forçar com \"claude\")'}\n"
+        f"• Auth Claude CLI: {auth_str}\n"
         f"• No ar há: {_fmt_uptime(int(time.time() - _START_TS))}\n"
         f"• Sessões Claude: {session_count} ({turns_str})\n"
         f"• Reset automático: a cada {MAX_SESSION_TURNS} turnos\n"
@@ -1927,6 +2135,121 @@ async def cmd_reset(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("🧹 Seu contexto foi limpo (Claude + modelo local). A próxima mensagem começa do zero.")
     else:
         await update.message.reply_text("✅ Você já não tinha contexto ativo.")
+
+
+def _net_quality() -> str:
+    """Mede latência, download e detecta se está cabeado ou WiFi."""
+    import urllib.request, time as _time
+
+    # Interface ativa: prefere cabeado
+    iface = None
+    iface_type = "desconhecida"
+    try:
+        for line in subprocess.check_output(["ip", "link"], text=True).splitlines():
+            if ": " not in line:
+                continue
+            name = line.split(": ")[1].split(":")[0].strip("@").split("@")[0]
+            if name in ("lo",):
+                continue
+            state = "UP" if "state UP" in line else "DOWN"
+            if state != "UP":
+                continue
+            if name.startswith("e"):
+                iface = name
+                iface_type = "Ethernet (cabeado) 🔌"
+                break
+            if name.startswith("w") and iface is None:
+                iface = name
+                iface_type = "WiFi 📶"
+    except Exception:
+        pass
+
+    # IP local da interface ativa
+    local_ip = "?"
+    if iface:
+        try:
+            out = subprocess.check_output(["ip", "-4", "addr", "show", iface], text=True)
+            m = re.search(r"inet (\d+\.\d+\.\d+\.\d+)", out)
+            if m:
+                local_ip = m.group(1)
+        except Exception:
+            pass
+
+    # Velocidade do link físico
+    link_speed = "?"
+    if iface:
+        try:
+            link_speed = open(f"/sys/class/net/{iface}/speed").read().strip() + " Mbps"
+        except Exception:
+            pass
+
+    # Latência via ping
+    latency = "?"
+    loss = "?"
+    try:
+        out = subprocess.check_output(
+            ["ping", "-c", "4", "-W", "2", "8.8.8.8"], text=True, timeout=10
+        )
+        for line in out.splitlines():
+            if "rtt min" in line:
+                avg = line.split("/")[4]
+                latency = f"{float(avg):.1f} ms"
+            if "packet loss" in line:
+                loss = line.split("%")[0].split()[-1] + "%"
+    except Exception:
+        pass
+
+    # Download via Cloudflare
+    dl_speed = "?"
+    try:
+        req = urllib.request.Request(
+            "https://speed.cloudflare.com/__down?bytes=20000000",
+            headers={"User-Agent": "curl/8.0"},
+        )
+        t0 = _time.monotonic()
+        with urllib.request.urlopen(req, timeout=15) as r:
+            data = r.read()
+        elapsed = _time.monotonic() - t0
+        mbps = (len(data) * 8) / elapsed / 1_000_000
+        dl_speed = f"{mbps:.0f} Mbps (~{len(data)/1024/1024:.0f} MB em {elapsed:.1f}s)"
+    except Exception:
+        pass
+
+    # Upload via Cloudflare
+    ul_speed = "?"
+    try:
+        payload = os.urandom(10 * 1024 * 1024)  # 10 MB aleatórios
+        req = urllib.request.Request(
+            "https://speed.cloudflare.com/__up",
+            data=payload,
+            method="POST",
+            headers={"User-Agent": "curl/8.0", "Content-Type": "application/octet-stream"},
+        )
+        t0 = _time.monotonic()
+        with urllib.request.urlopen(req, timeout=20) as r:
+            r.read()
+        elapsed = _time.monotonic() - t0
+        mbps = (len(payload) * 8) / elapsed / 1_000_000
+        ul_speed = f"{mbps:.0f} Mbps (~{len(payload)/1024/1024:.0f} MB em {elapsed:.1f}s)"
+    except Exception:
+        pass
+
+    return (
+        f"🌐 *Qualidade da rede*\n\n"
+        f"*Conexão:* {iface_type}\n"
+        f"*Interface:* `{iface or 'N/A'}` — {link_speed}\n"
+        f"*IP local:* `{local_ip}`\n\n"
+        f"*Latência:* {latency} | Perda: {loss}\n"
+        f"*Download:* {dl_speed}\n"
+        f"*Upload:* {ul_speed}"
+    )
+
+
+@master_only
+async def cmd_rede(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    await update.message.chat.send_action(ChatAction.TYPING)
+    result = await asyncio.to_thread(_net_quality)
+    await update.message.reply_text(result, parse_mode="Markdown")
 
 
 @auth
@@ -1984,9 +2307,27 @@ def load_whisper(size: str) -> WhisperModel:
     Tentamos do mais rápido/moderno ao mais compatível antes de cair pra CPU.
     """
     global WHISPER_DEVICE
-    for compute_type in ("float16", "int8_float16", "int8", "float32"):
+    # Evita travar todo o polling do Telegram tentando inicializar CUDA quando
+    # o driver NVIDIA está quebrado/incompatível. nvidia-smi valida NVML e retorna
+    # rapidamente; se falhar, carregamos o modelo diretamente na CPU.
+    cuda_ok = False
+    try:
+        probe = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
+            capture_output=True, text=True, timeout=5,
+        )
+        cuda_ok = probe.returncode == 0
+        if not cuda_ok:
+            logger.warning(f"CUDA indisponível; Whisper usará CPU ({probe.stderr.strip()})")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        logger.warning(f"CUDA indisponível; Whisper usará CPU ({e})")
+
+    compute_types = ("float16", "int8_float16", "int8", "float32") if cuda_ok else ()
+    for compute_type in compute_types:
         try:
-            model = WhisperModel(size, device="cuda", compute_type=compute_type)
+            model = WhisperModel(
+                size, device="cuda", compute_type=compute_type, local_files_only=True,
+            )
             logger.info(f"Whisper rodando na GPU (CUDA, {compute_type})")
             WHISPER_DEVICE = f"GPU {compute_type}"
             return model
@@ -1994,7 +2335,9 @@ def load_whisper(size: str) -> WhisperModel:
             logger.info(f"GPU com {compute_type} indisponível para Whisper ({e})")
     logger.info("Caindo para CPU (int8)")
     WHISPER_DEVICE = "CPU int8"
-    return WhisperModel(size, device="cpu", compute_type="int8")
+    return WhisperModel(
+        size, device="cpu", compute_type="int8", local_files_only=True,
+    )
 
 
 async def on_startup(app: Application):
@@ -2010,10 +2353,12 @@ async def on_startup(app: Application):
         BotCommand("status",   "status dos containers"),
         BotCommand("logs",     "logs de um serviço"),
         BotCommand("restart",  "reinicia um serviço"),
+        BotCommand("banco",    "liga/desliga o PostgreSQL de testes"),
         BotCommand("links",    "endereços dos serviços"),
         BotCommand("projects", "ligar/desligar projetos pessoais"),
         BotCommand("scan",     "rescan Jellyfin/Plex + sync listas Radarr/Sonarr"),
         BotCommand("legendas", "busca legendas wanted (Bazarr)"),
+        BotCommand("rede",     "mede internet e detecta cabo/WiFi"),
         BotCommand("claude",   "ativa/desativa o Claude"),
         BotCommand("model",    "modelo dos convidados (haiku/sonnet)"),
         BotCommand("info",     "detalhes do bot"),
@@ -2036,6 +2381,17 @@ async def on_startup(app: Application):
     WHISPER_MODEL = await asyncio.to_thread(load_whisper, WHISPER_SIZE)
     logger.info("Verificando modelo Ollama...")
     await ensure_model_pulled()
+
+    ok, reason = _claude_auth_state()
+    if ok:
+        logger.info(f"Claude CLI autenticado ({reason})")
+    else:
+        await alert_auth_broken(app.bot, reason)
+    if app.job_queue:
+        app.job_queue.run_repeating(check_claude_auth, interval=1800, first=1800)
+    else:
+        logger.warning("Sem job_queue: checagem periódica de auth do Claude desativada")
+
     logger.info("Bot pronto")
 
 
@@ -2046,6 +2402,7 @@ def main():
     app.add_handler(CommandHandler("status",   cmd_status))
     app.add_handler(CommandHandler("logs",     cmd_logs))
     app.add_handler(CommandHandler("restart",  cmd_restart))
+    app.add_handler(CommandHandler("banco",    cmd_banco))
     app.add_handler(CommandHandler("links",    cmd_links))
     app.add_handler(CommandHandler("projects", cmd_projects))
     app.add_handler(CommandHandler("scan",     cmd_scan))
@@ -2058,6 +2415,7 @@ def main():
     app.add_handler(CommandHandler("allow",   cmd_allow))
     app.add_handler(CommandHandler("deny",    cmd_deny))
     app.add_handler(CommandHandler("reboot",  cmd_reboot))
+    app.add_handler(CommandHandler("rede",    cmd_rede))
     app.add_handler(CommandHandler("remote",  cmd_remote))
     app.add_handler(CommandHandler("help",    cmd_help))
     app.add_handler(CommandHandler("ajuda",   cmd_ajuda))

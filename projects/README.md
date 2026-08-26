@@ -21,7 +21,9 @@ Acessível apenas conectado ao Tailscale (`100.64.0.10`). É o padrão atual —
 - Nenhuma configuração extra necessária
 
 ### Público (internet)
-Acessível por qualquer pessoa sem Tailscale. Usa o **Cloudflare Tunnel** (token já configurado em `.env`).
+Acessível por qualquer pessoa sem Tailscale. Usa o **Cloudflare Tunnel**. Neste
+host ele roda como serviço `systemd`; alternativamente, configure
+`CLOUDFLARE_TUNNEL_TOKEN` e suba o perfil Docker `cloudflare`.
 
 - Não precisa mexer em port forwarding no roteador
 - No Cloudflare Zero Trust → Tunnels: adicionar rota `subdominio.seudominio.com.br` → `http://localhost:<porta>`
@@ -33,6 +35,7 @@ Acessível por qualquer pessoa sem Tailscale. Usa o **Cloudflare Tunnel** (token
 | Projeto | Subdomínio | Visibilidade |
 |---|---|---|
 | Mockingbird | seudominio.com.br / api.seudominio.com.br | Tailscale-only |
+| TimeTracker | timetracker.seudominio.com.br | Público (Cloudflare Tunnel) |
 
 ---
 
