@@ -1,7 +1,8 @@
 # Guia de Utilização — Media Server
 
-Stack em Linux/Docker. O host fica na LAN por **ethernet `192.168.0.11`** (Wi-Fi
-`192.168.0.14` é fallback). Acesso recomendado: **Tailscale ligado + nomes `.lab`**
+Homelab v2 no **Mac mini 7,1** com Ubuntu 24.04 e Docker. Ethernet `192.168.0.10`
+é a rota preferida; Wi-Fi `192.168.0.15` é fallback. O watcher atualiza Nextcloud
+e o DNS local após mudanças de IP. Acesso recomendado: **Tailscale ligado + nomes `.lab`**
 (funcionam em casa e fora). O painel central é o **Homarr** em `http://home.lab`.
 
 ---
@@ -13,23 +14,22 @@ Tailscale, na LAN, use o IP direto com a porta.
 
 | Serviço | Nome (`.lab`, via Tailscale) | LAN direto |
 |---|---|---|
-| **Homarr** (dashboard) | http://home.lab | http://192.168.0.11:7575 |
-| **Jellyfin** | http://jellyfin.lab | http://192.168.0.11:8096 |
-| **Plex** | http://plex.lab/web | http://192.168.0.11:32400/web |
-| **Nextcloud** | https://nextcloud.lab | http://192.168.0.11:8181 |
-| **Prowlarr** | http://prowlarr.lab | http://192.168.0.11:9696 |
-| **Radarr** | http://radarr.lab | http://192.168.0.11:7878 |
-| **Sonarr** | http://sonarr.lab | http://192.168.0.11:8989 |
-| **Lidarr** | http://lidarr.lab | http://192.168.0.11:8686 |
-| **Bazarr** | http://bazarr.lab | http://192.168.0.11:6767 |
-| **qBittorrent** | http://qbit.lab | http://192.168.0.11:8080 |
-| **Pi-hole** | http://pihole.lab | http://192.168.0.11:8053/admin |
-| **Portainer** | — | http://192.168.0.11:9000 |
+| **Homarr** (dashboard) | http://home.lab | http://192.168.0.10:7575 |
+| **Jellyfin** | http://jellyfin.lab | http://192.168.0.10:8096 |
+| **Nextcloud** | https://nextcloud.lab | http://192.168.0.10:8181 |
+| **Prowlarr** | http://prowlarr.lab | http://192.168.0.10:9696 |
+| **Radarr** | http://radarr.lab | http://192.168.0.10:7878 |
+| **Sonarr** | http://sonarr.lab | http://192.168.0.10:8989 |
+| **Lidarr** | http://lidarr.lab | http://192.168.0.10:8686 |
+| **Bazarr** | http://bazarr.lab | http://192.168.0.10:6767 |
+| **qBittorrent** | http://qbit.lab | http://192.168.0.10:8080 |
+| **Pi-hole** | http://pihole.lab | http://192.168.0.10:8053/admin |
+| **Portainer** | — | http://192.168.0.10:9000 |
 
 > Como os `.lab` funcionam: o Pi-hole resolve `*.lab` → IP Tailscale do servidor e
 > o nginx-proxy roteia por nome. Detalhes em `CLAUDE.md` → "Local domain names".
 > Se você tiver o Cloudflare Tunnel configurado, há também acesso por domínio
-> público (veja `SETUP_GUIDE.md` → Fase 8a).
+> público (veja `SETUP_GUIDE.md` → Fase 7a).
 
 ---
 
@@ -56,21 +56,20 @@ Todas as senhas ficam no arquivo `.env` (não versionado). Consulte o `.env` loc
 
 - Serviços *arr (Radarr, Sonarr, etc.): `admin` / senha definida no setup
 - qBittorrent: `docker logs qbittorrent | grep -i password` para ver a senha temporária do primeiro boot
-- Plex: vinculado à conta Google via app.plex.tv
 
 ---
 
 ## Fluxo completo — do torrent ao streaming
 
 ```
-qBittorrent baixa → Radarr/Sonarr importa → Jellyfin/Plex exibe → Bazarr adiciona legenda pt-BR
+qBittorrent baixa → Radarr/Sonarr importa → Jellyfin exibe → Bazarr adiciona legenda pt-BR
 ```
 
 1. Adicione um filme no **Radarr** ou série no **Sonarr**
 2. O \*arr encontra o torrent via **Prowlarr** e envia para o **qBittorrent** (categoria `radarr` ou `sonarr`)
 3. Download vai para `/downloads/` (incompletos ficam em `/downloads/incomplete/`)
 4. Ao concluir, o \*arr importa para `/media/filmes/` ou `/media/series/` e deleta o download
-5. **Jellyfin** e **Plex** detectam o arquivo novo (scan automático ou manual)
+5. **Jellyfin** detecta o arquivo novo (scan automático ou manual)
 6. **Bazarr** detecta o novo título e baixa legenda em **pt-BR**
 
 Tempo estimado após download: ~5–10 minutos para import + legenda.
@@ -79,7 +78,7 @@ Tempo estimado após download: ~5–10 minutos para import + legenda.
 
 ## Homarr — Dashboard
 
-**Link:** http://home.lab (ou http://192.168.0.11:7575)
+**Link:** http://home.lab (ou http://192.168.0.10:7575)
 
 Painel central com atalhos e status de todos os serviços. Os tiles já estão
 configurados: cada um faz o **status check** pelo nome do container (rede Docker
@@ -92,7 +91,7 @@ erro de conexão, confira que a URL de ping usa o nome do container (ex:
 
 ## Prowlarr — Gerenciador de indexadores
 
-**Link:** http://192.168.0.11:9696
+**Link:** http://192.168.0.10:9696
 
 Ponto central que conecta os indexadores ao Radarr, Sonarr e Lidarr.
 
@@ -104,7 +103,7 @@ Ponto central que conecta os indexadores ao Radarr, Sonarr e Lidarr.
 
 ## Radarr — Automação de filmes
 
-**Link:** http://192.168.0.11:7878
+**Link:** http://192.168.0.10:7878
 
 **Adicionar um filme:**
 1. Clique em **+ Add Movies** → pesquise o título
@@ -127,7 +126,7 @@ Ponto central que conecta os indexadores ao Radarr, Sonarr e Lidarr.
 
 ## Sonarr — Automação de séries
 
-**Link:** http://192.168.0.11:8989
+**Link:** http://192.168.0.10:8989
 
 **Adicionar uma série:**
 1. Clique em **+ Add Series** → pesquise o título
@@ -140,7 +139,7 @@ Ponto central que conecta os indexadores ao Radarr, Sonarr e Lidarr.
 
 ## Lidarr — Automação de músicas
 
-**Link:** http://192.168.0.11:8686
+**Link:** http://192.168.0.10:8686
 
 Adicionar artista: **+ Add Artist** → pesquise → escolha Quality Profile e Root Folder (`/music`).
 
@@ -148,7 +147,7 @@ Adicionar artista: **+ Add Artist** → pesquise → escolha Quality Profile e R
 
 ## Bazarr — Legendas automáticas (pt-BR)
 
-**Link:** http://192.168.0.11:6767
+**Link:** http://192.168.0.10:6767
 
 **Configuração atual:**
 - Idioma: pt-BR
@@ -169,7 +168,7 @@ docker exec bazarr ffs "/movies/<pasta>/<video>.mkv" \
 
 ## qBittorrent — Cliente de download
 
-**Link:** http://192.168.0.11:8080
+**Link:** http://192.168.0.10:8080
 
 - Downloads completos: `/downloads/`
 - Downloads incompletos: `/downloads/incomplete/`
@@ -183,7 +182,7 @@ Para resetar senha: pare o container, delete `config/qbittorrent/qBittorrent/qBi
 ## Jellyfin — Media server principal
 
 **Link público:** https://jellyfin.seudominio.com.br
-**Link LAN:** http://192.168.0.11:8096
+**Link LAN:** http://192.168.0.10:8096
 
 **Bibliotecas:**
 - Filmes → `/media/filmes`
@@ -193,29 +192,18 @@ Para resetar senha: pare o container, delete `config/qbittorrent/qBittorrent/qBi
 **Transcodificação por hardware:** Intel VAAPI via `/dev/dri` (Intel UHD 630)
 - Ativar em: Settings → Playback → Transcoding → VA-API
 
-**App em TV/celular:** use o app Jellyfin, adicione servidor com IP `192.168.0.14` porta `8096`.
-
----
-
-## Plex — Media server alternativo
-
-**Link público:** https://plex.seudominio.com.br
-**Link LAN:** http://192.168.0.11:32400/web
-
-Vinculado à conta Plex via Google. Para assistir remotamente: use o app Plex ou acesse app.plex.tv — o relay do Plex funciona gratuitamente sem precisar de port forwarding.
-
-**Config** fica em `config/plex/` (mapeado no docker-compose, diferente da versão anterior que usava volume nomeado).
+**App em TV/celular:** use o app Jellyfin, adicione servidor com IP `192.168.0.15` porta `8096`.
 
 ---
 
 ## Nextcloud — Drive self-hosted
 
 **Link público:** https://nextcloud.seudominio.com.br
-**Link LAN:** http://192.168.0.11:8181
+**Link LAN:** http://192.168.0.10:8181
 
 Dados armazenados em `./nextcloud_data/` (não versionado).
 
-**App mobile:** Android e iOS — configure com `nextcloud.seudominio.com.br` ou `192.168.0.11:8181`.
+**App mobile:** Android e iOS — configure com `nextcloud.seudominio.com.br` ou `192.168.0.10:8181`.
 
 **Comandos de manutenção:**
 ```bash
@@ -228,7 +216,7 @@ docker exec -u www-data nextcloud php occ maintenance:mode --on
 
 ## Pi-hole — DNS com bloqueio de anúncios
 
-**Link:** http://192.168.0.11:8053/admin
+**Link:** http://192.168.0.10:8053/admin
 
 Bloqueia anúncios e trackers no nível de DNS para todos os dispositivos da rede.
 
@@ -250,16 +238,10 @@ Assistente do homelab pelo Telegram. Roda no host como serviço systemd de usuá
 (`telegram-bot`), **fora do compose**.
 
 **O que faz:**
-- Responde perguntas: roteia entre o **modelo local** (Ollama, rápido — emoji ⚡️)
-  e o **Claude Code** (tarefas no sistema / internet — emoji 👾).
-- Transcreve **áudios** (Whisper) e responde.
-- Comandos de manutenção (master): `/status`, `/logs <svc>`, `/restart <svc>`,
-  `/info`, `/model <haiku|sonnet|opus>` (modelo dos convidados), `/reset`,
-  `/allow <id>` e `/deny <id>` (libera/remove convidado), `/reboot`.
-
-**Níveis de acesso:** master (você, acesso total) · convidado (Claude Sonnet
-limitado, só web, sem arquivos) · desconhecido (só `/id`). Cada usuário tem
-sessão e memória próprias.
+- Responde pelo Codex CLI GPT-6 Luna em sandbox somente leitura.
+- Transcreve áudios com Whisper.
+- Aceita somente o ID único configurado em `TELEGRAM_USER_ID`; outros usuários podem consultar apenas o próprio `/id`.
+- Disponibiliza comandos de manutenção protegidos por autorização.
 
 **Operação:**
 ```bash
@@ -290,10 +272,10 @@ docker compose down && docker compose up -d
 
 ## Troubleshooting rápido
 
-**Filme não aparece no Jellyfin/Plex:**
+**Filme não aparece no Jellyfin:**
 ```bash
 ls -lh media/filmes/
-docker compose restart jellyfin plex
+docker compose restart jellyfin
 # Depois: Settings → Libraries → Scan
 ```
 

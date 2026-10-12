@@ -31,7 +31,7 @@ services:
       - LOG_LEVEL=info
       - TZ=${TZ}
     ports:
-      - "8191:8191"
+      - "0.0.0.0:8191:8191"
     networks:
       - media_net
     restart: unless-stopped
@@ -48,7 +48,7 @@ services:
     volumes:
       - ./config/prowlarr:/config
     ports:
-      - "9696:9696"
+      - "0.0.0.0:9696:9696"
     networks:
       - media_net
     restart: unless-stopped
@@ -67,7 +67,7 @@ services:
       - ./media/filmes:/movies
       - ./downloads:/downloads
     ports:
-      - "7878:7878"
+      - "0.0.0.0:7878:7878"
     networks:
       - media_net
     depends_on:
@@ -88,7 +88,7 @@ services:
       - ./media/series:/tv
       - ./downloads:/downloads
     ports:
-      - "8989:8989"
+      - "0.0.0.0:8989:8989"
     networks:
       - media_net
     depends_on:
@@ -109,7 +109,7 @@ services:
       - ./media/musicas:/music
       - ./downloads:/downloads
     ports:
-      - "8686:8686"
+      - "0.0.0.0:8686:8686"
     networks:
       - media_net
     depends_on:
@@ -130,7 +130,7 @@ services:
       - ./media/filmes:/movies
       - ./media/series:/tv
     ports:
-      - "6767:6767"
+      - "0.0.0.0:6767:6767"
     networks:
       - media_net
     depends_on:
@@ -152,9 +152,9 @@ services:
       - ./config/qbittorrent:/config
       - ./downloads:/downloads
     ports:
-      - "8080:8080"
-      - "6881:6881"
-      - "6881:6881/udp"
+      - "0.0.0.0:8080:8080"
+      - "0.0.0.0:6881:6881"
+      - "0.0.0.0:6881:6881/udp"
     networks:
       - media_net
     restart: unless-stopped
@@ -178,11 +178,9 @@ services:
     tmpfs:
       - /cache
     ports:
-      # Restrito a LAN + Tailscale — sem exposição pública
-      - "${LOCAL_IP}:8096:8096"
-      - "${TAILSCALE_IP}:8096:8096"
-      - "${LOCAL_IP}:8920:8920"
-      - "${TAILSCALE_IP}:8920:8920"
+      # Bind IPv4 genérico: sobrevive à troca Ethernet ↔ Wi-Fi sem publicar IPv6.
+      - "0.0.0.0:8096:8096"
+      - "0.0.0.0:8920:8920"
       # 7359/udp (service discovery) removido: não é necessário para playback
       # e binding UDP por IP específico causa conflitos em alguns kernels
     networks:
@@ -198,11 +196,9 @@ services:
       - ./config/nginx-proxy/conf.d:/etc/nginx/conf.d:ro
       - ./config/nginx-proxy/ssl:/etc/nginx/ssl:ro
     ports:
-      # Restrito a LAN + Tailscale — gateway de todos os *.lab
-      - "${LOCAL_IP}:80:80"
-      - "${TAILSCALE_IP}:80:80"
-      - "${LOCAL_IP}:443:443"
-      - "${TAILSCALE_IP}:443:443"
+      # Bind IPv4 genérico: gateway dos *.lab e do tunnel, sem publicar IPv6.
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
     networks:
       - nextcloud_net
       - media_net
@@ -262,14 +258,13 @@ services:
       - NEXTCLOUD_ADMIN_USER=${NEXTCLOUD_ADMIN_USER}
       - NEXTCLOUD_ADMIN_PASSWORD=${NEXTCLOUD_ADMIN_PASSWORD}
       # Tailscale IP adicionado: Nextcloud rejeita requests de hosts não listados aqui
-      - NEXTCLOUD_TRUSTED_DOMAINS=localhost ${LOCAL_IP} ${TAILSCALE_IP} nextcloud.lab
+      - NEXTCLOUD_TRUSTED_DOMAINS=localhost nextcloud.lab ${LOCAL_IP} ${TAILSCALE_IP} nextcloud.${DOMAIN:-seudominio.com.br}
     volumes:
       - ./config/nextcloud:/var/www/html
       - ./nextcloud_data:/var/www/html/data
     ports:
-      # Restrito a LAN + Tailscale — sem exposição pública
-      - "${LOCAL_IP}:8181:80"
-      - "${TAILSCALE_IP}:8181:80"
+      # Bind IPv4 genérico: não depende do IP local e não publica a porta em IPv6.
+      - "0.0.0.0:8181:80"
     networks:
       - nextcloud_net
     restart: unless-stopped
@@ -290,32 +285,11 @@ services:
       - ./config/pihole/etc-pihole:/etc/pihole
       - ./config/pihole/etc-dnsmasq.d:/etc/dnsmasq.d
     ports:
-      - "53:53/tcp"
-      - "53:53/udp"
-      - "8053:80"
+      - "0.0.0.0:53:53/tcp"
+      - "0.0.0.0:53:53/udp"
+      - "0.0.0.0:8053:80"
     cap_add:
       - NET_ADMIN
-    networks:
-      - media_net
-    restart: unless-stopped
-    logging: *default-logging
-
-  # ─── PLEX MEDIA SERVER ───────────────────────────────────────────────────────
-  plex:
-    image: plexinc/pms-docker:latest
-    container_name: plex
-    environment:
-      - PUID=${PUID}
-      - PGID=${PGID}
-      - TZ=${TZ}
-      - PLEX_CLAIM=${PLEX_CLAIM:-}
-    volumes:
-      - ./config/plex:/config
-      - ./media:/media
-    tmpfs:
-      - /transcode
-    ports:
-      - "32400:32400"
     networks:
       - media_net
     restart: unless-stopped
@@ -335,7 +309,7 @@ services:
       - ./config/homarr/icons:/app/public/icons
       - ./config/homarr/data:/data
     ports:
-      - "7575:7575"
+      - "0.0.0.0:7575:7575"
     networks:
       - media_net
       - nextcloud_net
@@ -365,30 +339,15 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./config/portainer:/data
     ports:
-      - "9000:9000"
+      - "0.0.0.0:9000:9000"
     networks:
       - media_net
     restart: unless-stopped
     logging: *default-logging
 
-  # ─── LLM LOCAL (usado pelo bot Telegram rodando no host) ────────────────────
-  ollama:
-    image: ollama/ollama:latest
-    container_name: ollama
-    runtime: nvidia
-    environment:
-      - NVIDIA_VISIBLE_DEVICES=all
-      - NVIDIA_DRIVER_CAPABILITIES=compute,utility
-    volumes:
-      - ./config/ollama:/root/.ollama
-    ports:
-      - "11434:11434"
-    networks:
-      - media_net
-    restart: unless-stopped
-    logging: *default-logging
   # ─── OBSERVABILIDADE ───────────────────────────────────────────────────────
   prometheus:
+    profiles: ["observability"]
     image: prom/prometheus:latest
     container_name: prometheus
     command:
@@ -407,6 +366,7 @@ services:
     depends_on: [alertmanager, node-exporter, cadvisor, blackbox-exporter]
 
   alertmanager:
+    profiles: ["observability"]
     image: prom/alertmanager:latest
     container_name: alertmanager
     entrypoint: ["/bin/sh", "/etc/alertmanager/entrypoint.sh"]
@@ -423,6 +383,7 @@ services:
     logging: *default-logging
 
   loki:
+    profiles: ["observability"]
     image: grafana/loki:latest
     container_name: loki
     command: -config.file=/etc/loki/loki.yml
@@ -436,6 +397,7 @@ services:
     logging: *default-logging
 
   alloy:
+    profiles: ["observability"]
     image: grafana/alloy:latest
     container_name: alloy
     command:
@@ -457,6 +419,7 @@ services:
     depends_on: [loki]
 
   grafana:
+    profiles: ["observability"]
     image: grafana/grafana:latest
     container_name: grafana
     environment:
@@ -471,14 +434,14 @@ services:
       - grafana_data:/var/lib/grafana
       - ./observability/secrets/grafana_admin_password:/run/secrets/grafana-admin-password:ro
     ports:
-      - "${LOCAL_IP}:3001:3000"
-      - "${TAILSCALE_IP}:3001:3000"
+      - "0.0.0.0:3001:3000"
     networks: [observability_net, media_net]
     restart: unless-stopped
     logging: *default-logging
     depends_on: [prometheus, loki]
 
   node-exporter:
+    profiles: ["observability"]
     image: prom/node-exporter:latest
     container_name: node-exporter
     command:
@@ -493,6 +456,7 @@ services:
     logging: *default-logging
 
   cadvisor:
+    profiles: ["observability"]
     image: gcr.io/cadvisor/cadvisor:latest
     container_name: cadvisor
     privileged: true
@@ -510,6 +474,7 @@ services:
     logging: *default-logging
 
   blackbox-exporter:
+    profiles: ["observability"]
     image: prom/blackbox-exporter:latest
     container_name: blackbox-exporter
     command: --config.file=/etc/blackbox/blackbox.yml

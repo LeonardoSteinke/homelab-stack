@@ -24,10 +24,6 @@ media/
 downloads/
 nextcloud_data/
 
-# ─── Estado em runtime do bot (sessões + histórico de conversas) ─────────────
-.claude_bot_sessions.json
-.ollama_history.json
-
 # ─── Python / venv do bot ────────────────────────────────────────────────────
 bot/venv/
 __pycache__/
@@ -51,3 +47,6 @@ observability/secrets/
 
 # Config local do Claude Code (pessoal, por máquina)
 .claude/settings.local.json
+
+# DNS de runtime: atualiza o endereço LAN conforme a rota Ethernet/Wi-Fi.
+config/pihole/etc-dnsmasq.d/99-runtime-lan.conf

@@ -18,12 +18,19 @@ de qualquer lugar, sem abrir portas no roteador.
 
 ---
 
+## Homelab v2
+
+Host atual: **Mac mini 7,1** (Intel Core i5-4260U), Ubuntu 24.04 LTS, x86-64.
+Ethernet é a rota preferida; Wi-Fi fica como alternativa. As portas Docker não
+ficam presas a um IP, e um timer atualiza o IP confiável do Nextcloud e o registro
+DNS local quando a rota muda.
+
 ## ✨ Destaques
 
-- 🎬 **Pipeline completo** — do torrent ao streaming, automático (Prowlarr → *arr → qBittorrent → Jellyfin/Plex → Bazarr).
+- 🎬 **Pipeline completo** — do torrent ao streaming, automático (Prowlarr → *arr → qBittorrent → Jellyfin → Bazarr).
 - 🔗 **Acesso por nome, sem porta** — `http://jellyfin.lab`, `http://radarr.lab`, dashboard em `http://home.lab` (Pi-hole + reverse proxy).
 - 🌐 **Acesso remoto seguro** — Tailscale (VPN), sem abrir portas nem mexer no roteador.
-- 🤖 **Marvin** — assistente no Telegram que responde, transcreve áudio e administra o homelab (roteando entre um LLM local e o Claude Code).
+- 🤖 **Marvin** — assistente no Telegram que responde, transcreve áudio e administra o homelab (usando o Codex CLI com acesso restrito).
 - 🎚️ **Qualidade controlada** — só 720p/1080p, com bloqueio de releases de cinema (CAM/TS/TELECINE…).
 - ⚡ **Transcodificação por hardware** — Intel VAAPI/QSV no Jellyfin.
 - 🔒 **Versionável com segurança** — segredos, mídia e dados ficam fora do git.
@@ -39,7 +46,7 @@ flowchart LR
     PROW -->|envia torrent| QB[qBittorrent]
     QB -->|download concluído| ARR
     ARR -->|importa + organiza| MEDIA[(📁 media/)]
-    MEDIA --> JF[Jellyfin / Plex]
+    MEDIA --> JF[Jellyfin]
     MEDIA --> BZ[Bazarr<br/>legendas pt-BR]
     JF -->|stream| TV([📺 TV / celular])
     BZ -.->|.srt| MEDIA
@@ -61,12 +68,10 @@ Acesso e administração por cima de tudo: **Tailscale** (VPN) + nomes **`.lab`*
 | **Bazarr** | Legendas automáticas (pt-BR) | `bazarr.lab` |
 | **qBittorrent** | Cliente de torrent | `qbit.lab` |
 | **Jellyfin** | Media server (principal) | `jellyfin.lab` |
-| **Plex** | Media server (alternativo) | `plex.lab` |
 | **Homarr** | Dashboard | `home.lab` |
 | **Nextcloud** | Drive self-hosted | `nextcloud.lab` |
 | **Pi-hole** | DNS + ad-block + resolver `.lab` | `pihole.lab` |
 | **Portainer** | Gerência de containers | — |
-| **Ollama** | LLM local (usado pelo bot) | — |
 | **nginx-proxy** | Proxy reverso (`.lab`) | — |
 | **cloudflared** | Cloudflare Tunnel opcional (`systemd` no host ou perfil Docker) | — |
 | **Grafana + Prometheus + Loki** | Métricas, logs e alertas | `grafana.lab` |
@@ -81,6 +86,15 @@ O container `cloudflared` fica fora da subida padrão para não conflitar com o
 serviço `cloudflared` instalado no host. Para usar a versão Docker, configure
 `CLOUDFLARE_TUNNEL_TOKEN` e execute `docker compose --profile cloudflare up -d cloudflared`.
 
+### Failover Ethernet/Wi-Fi
+
+As portas publicadas pelo Docker usam `0.0.0.0` em IPv4 para atender Ethernet,
+Wi-Fi e Tailscale; não são publicadas em IPv6. O NetworkManager mantém Ethernet
+como rota preferencial e Wi-Fi como alternativa. Um timer atualiza o IP confiável
+do Nextcloud e o DNS local do Mockingbird a cada 30 segundos, sem recriar a stack.
+Como os serviços ficam acessíveis nas interfaces IPv4 locais, o firewall do
+host/roteador controla o acesso a partir de outras redes.
+
 ---
 
 ## 🚀 Instalação rápida
@@ -94,7 +108,7 @@ bash setup.sh                 # sobe e provisiona o stack
 
 O `setup.sh` gera o `.env`, cria as pastas, sobe os containers e provisiona
 Radarr/Sonarr (qualidade, root folder, lista), Pi-hole e Bazarr. Passos
-interativos (Plex, Cloudflare, Tailscale) são guiados no terminal.
+interativos (Cloudflare, Tailscale) são guiados no terminal.
 
 > **Bot Marvin** (opcional): `cd bot && bash install-host.sh`. Veja
 > [`bot/README.md`](bot/README.md).
@@ -125,13 +139,10 @@ Na LAN sem Tailscale, use o IP do servidor com a porta (ex.: `http://<ip>:8096`)
 Assistente no Telegram inspirado no androide paranoico do *Guia do Mochileiro das
 Galáxias*: brilhante, seco e pessimista — mas sempre prestativo.
 
-- Responde perguntas roteando entre um **modelo local** (rápido, ⚡️) e o **Claude
-  Code** (tarefas no sistema / internet, 👾).
-- Transcreve **mensagens de voz** (Whisper).
-- Comandos de manutenção: `/status`, `/logs`, `/restart`, `/info`, `/model`,
-  `/allow`, `/deny`, `/reboot`.
-- Três níveis de acesso (master / convidado / desconhecido), sessão e memória por
-  usuário.
+- Responde pelo **Codex CLI GPT-6 Luna** em sandbox somente leitura.
+- Transcreve mensagens de voz (Whisper).
+- Um único ID administrador configurado em `TELEGRAM_USER_ID`; usuários não autorizados não recebem respostas nem comandos administrativos.
+- Comandos de manutenção protegidos por autorização.
 
 📖 Detalhes: **[`bot/README.md`](bot/README.md)**
 

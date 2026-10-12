@@ -70,7 +70,7 @@ load_env() { set -a; source .env; set +a; }
 
 # ─── FASE 1 — VARIÁVEIS DE AMBIENTE ──────────────────────────────────────────
 
-step "1/8 · Variáveis de ambiente"
+step "1/7 · Variáveis de ambiente"
 
 if [[ ! -f .env ]]; then
   info "Criando .env a partir de .env.example..."
@@ -84,9 +84,12 @@ if [[ ! -f .env ]]; then
   echo ""
   echo "  Preencha os valores obrigatórios:"
 
-  read -rp "  IP do servidor na LAN [192.168.0.11]: " SERVER_IP_INPUT
-  SERVER_IP_INPUT="${SERVER_IP_INPUT:-192.168.0.11}"
+  SERVER_IP_DEFAULT="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1; i<=NF; i++) if ($i == "src") {print $(i+1); exit}}')"
+  SERVER_IP_DEFAULT="${SERVER_IP_DEFAULT:-192.168.0.10}"
+  read -rp "  IP atual da LAN [$SERVER_IP_DEFAULT]: " SERVER_IP_INPUT
+  SERVER_IP_INPUT="${SERVER_IP_INPUT:-$SERVER_IP_DEFAULT}"
   sed -i "s/^SERVER_IP=.*/SERVER_IP=$SERVER_IP_INPUT/" .env
+  sed -i "s/^LOCAL_IP=.*/LOCAL_IP=$SERVER_IP_INPUT/" .env
 
   read -rp "  Domínio público (ex: meudominio.com.br): " DOMAIN_INPUT
   sed -i "s/^DOMAIN=.*/DOMAIN=$DOMAIN_INPUT/" .env
@@ -109,12 +112,24 @@ if [[ ! -f .env ]]; then
   sed -i "s/^OPENSUBTITLES_PASS=.*/OPENSUBTITLES_PASS=$OS_PASS/" .env
 fi
 
+# Migra .envs antigos e mantém o setup repetível após trocar de máquina.
+if ! grep -q '^SERVER_IP=' .env; then
+  SERVER_IP_DEFAULT="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1; i<=NF; i++) if ($i == "src") {print $(i+1); exit}}')"
+  SERVER_IP_DEFAULT="${SERVER_IP_DEFAULT:-$(grep '^LOCAL_IP=' .env | cut -d= -f2- || true)}"
+  SERVER_IP_DEFAULT="${SERVER_IP_DEFAULT:-192.168.0.10}"
+  printf 'SERVER_IP=%s\n' "$SERVER_IP_DEFAULT" >> .env
+fi
+if ! grep -q '^DOMAIN=' .env; then
+  read -rp "  Domínio público (ex: seudominio.com.br): " DOMAIN_INPUT
+  printf 'DOMAIN=%s\n' "$DOMAIN_INPUT" >> .env
+fi
+
 load_env
 log ".env carregado (SERVER_IP=${SERVER_IP}, DOMAIN=${DOMAIN})"
 
 # ─── FASE 2 — SISTEMA ────────────────────────────────────────────────────────
 
-step "2/8 · Preparação do sistema"
+step "2/7 · Preparação do sistema"
 
 # Desativa DNSStubListener do systemd-resolved para liberar porta 53 para o Pi-hole
 if systemctl is-active --quiet systemd-resolved; then
@@ -131,7 +146,7 @@ fi
 
 # ─── FASE 3 — CERTIFICADO SSL (nginx-proxy) ──────────────────────────────────
 
-step "3/8 · Certificado SSL para acesso HTTPS local"
+step "3/7 · Certificado SSL para acesso HTTPS local"
 
 SSL_DIR="./config/nginx-proxy/ssl"
 mkdir -p "$SSL_DIR" ./config/nginx-proxy/conf.d
@@ -174,11 +189,11 @@ fi
 
 # ─── FASE 4 — ESTRUTURA DE PASTAS ────────────────────────────────────────────
 
-step "4/8 · Estrutura de pastas"
+step "4/7 · Estrutura de pastas"
 
 mkdir -p \
   config/{prowlarr,radarr,sonarr,lidarr,qbittorrent,jellyfin/cache} \
-  config/{bazarr,plex,nextcloud,nginx-proxy/{conf.d,ssl}} \
+  config/{bazarr,nextcloud,nginx-proxy/{conf.d,ssl}} \
   config/{pihole/etc-pihole,pihole/etc-dnsmasq.d} \
   config/homarr/{configs,icons,data} \
   media/{filmes,series,musicas} \
@@ -188,14 +203,14 @@ log "Pastas criadas"
 
 # ─── FASE 5 — CONTAINERS ─────────────────────────────────────────────────────
 
-step "5/8 · Subindo containers"
+step "5/7 · Subindo containers"
 
 docker compose up -d
 log "Containers iniciados"
 
 # ─── FASE 6 — PROVISIONAMENTO AUTOMÁTICO ─────────────────────────────────────
 
-step "6/8 · Provisionamento automático"
+step "6/7 · Provisionamento automático"
 
 # — Radarr —
 info "Provisionando Radarr..."
@@ -300,55 +315,12 @@ PYEOF
   docker exec bazarr pip3 install -q ffsubsync 2>/dev/null && log "ffsubsync instalado" || warn "ffsubsync: falha na instalação"
 } || warn "Bazarr: provisionamento pulado"
 
-# ─── FASE 7 — PLEX (requer interação) ────────────────────────────────────────
+# Instala a verificação periódica de IP depois do provisionamento do Pi-hole.
+./update-local-ip.sh --install
 
-step "7/8 · Plex — vínculo com a conta"
+# ─── FASE 7 — CLOUDFLARE TUNNEL (requer interação) ───────────────────────────
 
-PLEX_PREFS="./config/plex/Library/Application Support/Plex Media Server/Preferences.xml"
-
-if [[ -f "$PLEX_PREFS" ]] && grep -q "PlexOnlineToken" "$PLEX_PREFS" 2>/dev/null; then
-  log "Plex já está vinculado — pulando"
-else
-  echo ""
-  echo "  O Plex precisa ser vinculado à sua conta uma única vez."
-  echo "  Você precisará de um token que expira em 4 minutos."
-  echo ""
-  echo -e "  ${YELLOW}1.${NC} Abra em outro dispositivo: ${BLUE}https://www.plex.tv/claim${NC}"
-  echo -e "  ${YELLOW}2.${NC} Faça login com sua conta Google"
-  echo -e "  ${YELLOW}3.${NC} Copie o token (começa com 'claim-...')"
-  echo ""
-  read -rp "  Cole o token aqui: " PLEX_TOKEN_INPUT
-
-  if [[ -n "$PLEX_TOKEN_INPUT" ]]; then
-    sed -i "s/^PLEX_CLAIM=.*/PLEX_CLAIM=$PLEX_TOKEN_INPUT/" .env
-
-    # Para o Plex, sobrescreve Preferences.xml com customConnections e reinicia
-    docker compose stop plex > /dev/null 2>&1
-
-    mkdir -p "$(dirname "$PLEX_PREFS")"
-    cat > "$PLEX_PREFS" <<PLEXEOF
-<?xml version="1.0" encoding="utf-8"?>
-<Preferences TranscoderTempDirectory="/transcode" customConnections="https://plex.${DOMAIN}" allowedNetworks="192.168.0.0/24,172.16.0.0/12,127.0.0.1"/>
-PLEXEOF
-
-    docker compose up -d plex > /dev/null 2>&1
-
-    info "Aguardando Plex processar o token (pode levar ~20s)..."
-    sleep 20
-    if grep -q "PlexOnlineToken" "$PLEX_PREFS" 2>/dev/null; then
-      log "Plex vinculado com sucesso"
-      sed -i "s/^PLEX_CLAIM=.*/PLEX_CLAIM=/" .env
-    else
-      warn "Plex: token pode ter expirado. Rode novamente esta seção ou acesse http://${SERVER_IP}:32400/web para configurar manualmente."
-    fi
-  else
-    warn "Plex: token não informado. Acesse http://${SERVER_IP}:32400/web e faça login manualmente."
-  fi
-fi
-
-# ─── FASE 8 — CLOUDFLARE TUNNEL (requer interação) ───────────────────────────
-
-step "8/8 · Cloudflare Tunnel — acesso pela internet"
+step "7/7 · Cloudflare Tunnel — acesso pela internet"
 
 load_env
 
@@ -409,13 +381,11 @@ ingress:
     service: http://localhost:8181
   - hostname: jellyfin.${DOMAIN}
     service: http://localhost:8096
-  - hostname: plex.${DOMAIN}
-    service: http://localhost:32400
   - service: http_status:404
 CFEOF
 
     # Cria registros DNS
-    for subdomain in home nextcloud jellyfin plex; do
+    for subdomain in home nextcloud jellyfin; do
       cloudflared tunnel route dns "$TUNNEL_ID" "${subdomain}.${DOMAIN}" 2>/dev/null && \
         log "DNS criado: ${subdomain}.${DOMAIN}" || \
         warn "DNS ${subdomain}.${DOMAIN}: já existe ou erro — verifique no painel Cloudflare"
@@ -466,13 +436,11 @@ echo ""
 echo "  INTERNET (Cloudflare Tunnel):"
 echo "    Dashboard   → https://home.${DOMAIN}"
 echo "    Jellyfin    → https://jellyfin.${DOMAIN}"
-echo "    Plex        → https://plex.${DOMAIN}"
 echo "    Nextcloud   → https://nextcloud.${DOMAIN}"
 echo ""
 echo "  LAN (${SERVER_IP}):"
 echo "    Dashboard   → http://${SERVER_IP}:7575  (Homarr)"
 echo "    Jellyfin    → http://${SERVER_IP}:8096"
-echo "    Plex        → http://${SERVER_IP}:32400/web"
 echo "    Nextcloud   → http://${SERVER_IP}:8181"
 echo "    Radarr      → http://${SERVER_IP}:7878"
 echo "    Sonarr      → http://${SERVER_IP}:8989"

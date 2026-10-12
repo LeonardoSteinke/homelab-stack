@@ -1,155 +1,166 @@
-#!/bin/bash
-# update-local-ip.sh — Detecta o IP LAN atual e atualiza LOCAL_IP no .env.
-# Reinicia jellyfin, nextcloud e nginx-proxy apenas se o IP mudou.
-#
-# Uso:
-#   ./update-local-ip.sh          # detecta e aplica se necessário
-#   ./update-local-ip.sh --check  # só verifica, sem aplicar
-#
-# Instalação automática: ver comentário ao final do arquivo.
-
+#!/usr/bin/env bash
+# Mantém Nextcloud e DNS local alinhados à rota Ethernet/Wi-Fi atual.
+# Os serviços usam bindings IPv4 genéricos; não é preciso recriar a stack inteira.
 set -euo pipefail
 
 WORKSPACE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="$WORKSPACE/.env"
-LOG_TAG="update-local-ip"
+DNS_FILE="$WORKSPACE/config/pihole/etc-dnsmasq.d/99-runtime-lan.conf"
+STATE_DIR="$HOME/.local/state/media-local-ip"
+APPLIED_IP_FILE="$STATE_DIR/applied-ip"
+UNIT_DIR="$HOME/.config/systemd/user"
 
-log()  { echo "$(date '+%H:%M:%S') $*" | tee -a /tmp/update-local-ip.log; }
-ok()   { log "✅ $*"; }
-warn() { log "⚠️  $*"; }
-err()  { log "❌ $*" >&2; }
-
-# ─── --install: cria serviço systemd + dispatcher NM ─────────────────────────
-
-if [[ "${1:-}" == "--install" ]]; then
-    SCRIPT_PATH="$(realpath "${BASH_SOURCE[0]}")"
-    SERVICE_DIR="$HOME/.config/systemd/user"
-    SERVICE_FILE="$SERVICE_DIR/media-local-ip.service"
-    DISPATCHER="/etc/NetworkManager/dispatcher.d/99-media-server"
-
-    # Serviço systemd user (roda no boot após rede subir)
-    mkdir -p "$SERVICE_DIR"
-    cat > "$SERVICE_FILE" << EOF
+install_timer() {
+    mkdir -p "$UNIT_DIR"
+    cat > "$UNIT_DIR/media-local-ip.service" <<UNIT
 [Unit]
-Description=Atualiza LOCAL_IP do media server após rede subir
-After=network-online.target
-Wants=network-online.target
+Description=Atualiza IP LAN confiável do Nextcloud e DNS do homelab
+After=network-online.target docker.service
 
 [Service]
 Type=oneshot
-ExecStartPre=/bin/sleep 3
-ExecStart=$SCRIPT_PATH
-StandardOutput=journal
-StandardError=journal
+WorkingDirectory=$WORKSPACE
+ExecStart=$WORKSPACE/update-local-ip.sh --apply
+UNIT
+    cat > "$UNIT_DIR/media-local-ip.timer" <<'UNIT'
+[Unit]
+Description=Verifica mudanças de IP LAN do homelab
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=30s
+AccuracySec=5s
+Persistent=true
+Unit=media-local-ip.service
 
 [Install]
-WantedBy=default.target
-EOF
+WantedBy=timers.target
+UNIT
+    loginctl enable-linger "$USER"
     systemctl --user daemon-reload
-    systemctl --user enable media-local-ip.service
-    ok "Serviço systemd instalado e habilitado: media-local-ip.service"
-
-    # Dispatcher NetworkManager (dispara ao plugar/desplugar cabo ou reconectar WiFi)
-    sudo tee "$DISPATCHER" > /dev/null << DISPATCHER_EOF
-#!/bin/bash
-# Atualiza LOCAL_IP quando enp2s0 ou wlp3s0 mudam de estado.
-IFACE="\$1"
-EVENT="\$2"
-[[ "\$EVENT" != "up" ]] && exit 0
-[[ "\$IFACE" == "enp2s0" || "\$IFACE" == "wlp3s0" ]] || exit 0
-sleep 2
-runuser -l $(whoami) -c "systemctl --user start media-local-ip.service"
-DISPATCHER_EOF
-    sudo chmod +x "$DISPATCHER"
-    ok "Dispatcher NetworkManager instalado: $DISPATCHER"
-
-    echo
-    echo "Instalação concluída."
-    echo "  • No boot: systemctl --user start media-local-ip  (automático)"
-    echo "  • Manual:  ./update-local-ip.sh"
-    echo "  • Status:  systemctl --user status media-local-ip"
-    echo "  • Logs:    journalctl --user -u media-local-ip -f"
-    exit 0
-fi
-
-# ─── Detecção de IP ───────────────────────────────────────────────────────────
-
-detect_lan_ip() {
-    local iface ip
-
-    # Método primário: interface usada pela rota default (o que o kernel escolhe)
-    iface=$(ip route show default 2>/dev/null | awk 'NR==1 {print $5}')
-    if [[ -n "$iface" ]]; then
-        ip=$(ip addr show "$iface" 2>/dev/null \
-             | awk '/inet / {split($2,a,"/"); print a[1]; exit}')
-        if [[ -n "$ip" ]]; then
-            log "Interface ativa: $iface ($ip)" >&2
-            echo "$ip"
-            return 0
-        fi
-    fi
-
-    # Fallback: ethernet primeiro, depois WiFi
-    for iface in enp2s0 eth0 wlp3s0 wlan0; do
-        ip=$(ip addr show "$iface" 2>/dev/null \
-             | awk '/inet / {split($2,a,"/"); print a[1]; exit}')
-        if [[ -n "$ip" ]]; then
-            log "Fallback para $iface ($ip)" >&2
-            echo "$ip"
-            return 0
-        fi
-    done
-
-    return 1
+    systemctl --user enable --now media-local-ip.timer
+    echo "Timer media-local-ip.timer instalado e ativo (verificação a cada 30s)."
 }
 
-# ─── Main ─────────────────────────────────────────────────────────────────────
-
-log "Verificando LOCAL_IP..."
-
-if ! CURRENT_IP=$(detect_lan_ip); then
-    err "Não foi possível detectar o IP da LAN."
-    exit 1
-fi
-
-STORED_IP=$(grep '^LOCAL_IP=' "$ENV_FILE" 2>/dev/null | cut -d= -f2 || true)
-
-log "Detectado: $CURRENT_IP  |  .env atual: ${STORED_IP:-<vazio>}"
-
-if [[ "${1:-}" == "--check" ]]; then
-    if [[ "$CURRENT_IP" == "$STORED_IP" ]]; then
-        ok "IP sem mudança ($CURRENT_IP)."
-    else
-        warn "IP diferente. Rode sem --check para aplicar."
-    fi
-    exit 0
-fi
-
-if [[ "$CURRENT_IP" == "$STORED_IP" ]]; then
-    ok "LOCAL_IP sem mudança ($CURRENT_IP). Verificando containers..."
-    # Garante que os containers estejam rodando e nas redes corretas após reboot.
-    # --force-recreate corrige caso o Docker tenha os preso na rede errada.
-    docker compose -f "$WORKSPACE/docker-compose.yml" up -d --force-recreate \
-        jellyfin nextcloud nginx-proxy 2>&1 | tee -a /tmp/update-local-ip.log
-    ok "Containers verificados."
-    exit 0
-fi
-
-# ─── Atualiza .env ────────────────────────────────────────────────────────────
-
-if grep -q '^LOCAL_IP=' "$ENV_FILE" 2>/dev/null; then
-    sed -i "s/^LOCAL_IP=.*/LOCAL_IP=$CURRENT_IP/" "$ENV_FILE"
-else
-    printf '\nLOCAL_IP=%s\n' "$CURRENT_IP" >> "$ENV_FILE"
-fi
-
-ok "LOCAL_IP atualizado: ${STORED_IP:-?} → $CURRENT_IP"
-
-# ─── Reinicia containers afetados ────────────────────────────────────────────
-
-log "Reiniciando containers (jellyfin, nextcloud, nginx-proxy)..."
-docker compose -f "$WORKSPACE/docker-compose.yml" up -d --force-recreate \
-    jellyfin nextcloud nginx-proxy 2>&1 | tee -a /tmp/update-local-ip.log
-
-ok "Pronto. Jellyfin/Nextcloud agora escutam em $CURRENT_IP e ${TAILSCALE_IP:-100.64.0.10}."
-
+case "${1:---apply}" in
+    --install)
+        install_timer
+        ;;
+    --apply|--check)
+        [[ -f "$ENV_FILE" ]] || { echo "Arquivo .env não encontrado: $ENV_FILE" >&2; exit 1; }
+        CURRENT_IP="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1; i<=NF; i++) if ($i == "src") {print $(i+1); exit}}')"
+        if [[ ! "$CURRENT_IP" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+            echo "Não consegui detectar um IP IPv4 na rota padrão; vou tentar novamente depois."
+            exit 1
+        fi
+        STORED_IP="$(awk -F= '$1 == "LOCAL_IP" {print substr($0, index($0, "=") + 1); exit}' "$ENV_FILE")"
+        STORED_SERVER_IP="$(awk -F= '$1 == "SERVER_IP" {print substr($0, index($0, "=") + 1); exit}' "$ENV_FILE")"
+        APPLIED_IP="$(cat "$APPLIED_IP_FILE" 2>/dev/null || true)"
+        DNS_CHANGED=0
+        if [[ ! -f "$DNS_FILE" ]] || ! grep -qxF "address=/seudominio.com.br/$CURRENT_IP" "$DNS_FILE"; then
+            DNS_CHANGED=1
+        fi
+        ENV_CHANGED=0
+        if [[ "$CURRENT_IP" != "$STORED_IP" || "$CURRENT_IP" != "$STORED_SERVER_IP" ]]; then
+            ENV_CHANGED=1
+        fi
+        RECONCILE=0
+        if [[ "$CURRENT_IP" != "$APPLIED_IP" ]]; then
+            RECONCILE=1
+        fi
+        if [[ "$1" == "--check" ]]; then
+            if [[ "$ENV_CHANGED" == 0 && "$DNS_CHANGED" == 0 && "$RECONCILE" == 0 ]]; then
+                echo "IP LAN, DNS e trusted domains já estão atualizados ($CURRENT_IP)."
+            else
+                echo "IP da rota: $CURRENT_IP; .env: $ENV_CHANGED; DNS: $DNS_CHANGED; containers: $RECONCILE."
+            fi
+            exit 0
+        fi
+        if [[ "$ENV_CHANGED" == 0 && "$DNS_CHANGED" == 0 && "$RECONCILE" == 0 ]]; then
+            exit 0
+        fi
+        if [[ "$DNS_CHANGED" == 1 ]]; then
+            printf 'address=/seudominio.com.br/%s\n' "$CURRENT_IP" > "$DNS_FILE"
+        fi
+        python3 - "$ENV_FILE" "$CURRENT_IP" <<'PYTHON_ENV'
+import os, stat, sys, tempfile
+path, address = sys.argv[1:]
+with open(path, encoding="utf-8") as stream:
+    lines = stream.readlines()
+values = {"LOCAL_IP": address, "SERVER_IP": address}
+seen, updated = set(), []
+for line in lines:
+    key = line.split("=", 1)[0] if "=" in line and not line.lstrip().startswith("#") else None
+    if key in values:
+        updated.append(f"{key}={values[key]}\n")
+        seen.add(key)
+    else:
+        updated.append(line)
+for key, value in values.items():
+    if key not in seen:
+        updated.append(f"{key}={value}\n")
+mode = stat.S_IMODE(os.stat(path).st_mode)
+fd, temporary = tempfile.mkstemp(prefix=".env.", dir=os.path.dirname(path), text=True)
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        stream.writelines(updated)
+    os.chmod(temporary, mode)
+    os.replace(temporary, path)
+finally:
+    if os.path.exists(temporary):
+        os.unlink(temporary)
+PYTHON_ENV
+        if [[ "$RECONCILE" == 1 ]]; then
+            docker compose -f "$WORKSPACE/docker-compose.yml" up -d nextcloud
+            CURRENT_DOMAIN="$(awk -F= '$1 == "DOMAIN" {print substr($0, index($0, "=") + 1); exit}' "$ENV_FILE")"
+            python3 - "$WORKSPACE" "$CURRENT_IP" "$CURRENT_DOMAIN" <<'PYTHON_TRUST'
+import ipaddress, json, subprocess, sys, time
+workspace, current_ip, public_domain = sys.argv[1:]
+def docker(*args):
+    return subprocess.run(["docker", "compose", "-f", workspace + "/docker-compose.yml", *args],
+                          cwd=workspace, text=True, capture_output=True, check=True)
+for _ in range(20):
+    status = docker("exec", "-T", "nextcloud", "php", "occ", "status")
+    if status.returncode == 0:
+        break
+    time.sleep(2)
+else:
+    raise SystemExit("Nextcloud ainda não aceita comandos occ; nova tentativa no próximo ciclo.")
+result = docker("exec", "-T", "nextcloud", "php", "occ", "config:system:get",
+                "trusted_domains", "--output=json")
+domains = json.loads(result.stdout)
+def is_old_lan_ip(value):
+    try:
+        address = ipaddress.ip_address(value)
+        return address.version == 4 and address.is_private
+    except ValueError:
+        return False
+updated = [domain for domain in domains if not is_old_lan_ip(domain)]
+if public_domain:
+    nextcloud_domain = "nextcloud." + public_domain
+    if nextcloud_domain not in updated:
+        updated.append(nextcloud_domain)
+if current_ip not in updated:
+    updated.append(current_ip)
+for index, domain in enumerate(updated):
+    docker("exec", "-T", "nextcloud", "php", "occ", "config:system:set", "trusted_domains",
+           str(index), "--value", domain)
+for index in range(len(domains) - 1, len(updated) - 1, -1):
+    docker("exec", "-T", "nextcloud", "php", "occ", "config:system:delete", "trusted_domains", str(index))
+PYTHON_TRUST
+        fi
+        if [[ "$DNS_CHANGED" == 1 || "$RECONCILE" == 1 ]]; then
+            docker compose -f "$WORKSPACE/docker-compose.yml" up -d pihole
+            docker compose -f "$WORKSPACE/docker-compose.yml" restart pihole
+        fi
+        if [[ "$RECONCILE" == 1 ]]; then
+            mkdir -p "$STATE_DIR"
+            printf '%s\n' "$CURRENT_IP" > "$APPLIED_IP_FILE"
+        fi
+        echo "IP LAN, trusted domains e DNS reconciliados para $CURRENT_IP."
+        ;;
+    *)
+        echo "Uso: $0 [--install|--apply|--check]" >&2
+        exit 2
+        ;;
+esac

@@ -11,7 +11,7 @@ docker compose logs -f <svc>      # logs ao vivo
 docker compose restart <svc>      # reinicia
 docker compose down               # para tudo
 bash setup.sh                     # provisioning inicial
-./update-local-ip.sh              # detecta IP LAN e reconfigura containers
+./update-local-ip.sh              # confere e atualiza trusted domains/DNS LAN
 ```
 
 ## Serviços e portas
@@ -25,24 +25,22 @@ bash setup.sh                     # provisioning inicial
 | Bazarr | 6767 | bazarr.lab |
 | qBittorrent | 8080 | qbit.lab |
 | Jellyfin | 8096 | jellyfin.lab |
-| Plex | 32400 | plex.lab |
 | Homarr | 7575 | home.lab |
 | Nextcloud | 8181 / 443 | nextcloud.lab |
 | Pi-hole | 53 / 8053 | pihole.lab |
 | Portainer | 9000 | — |
-| Ollama | 11434 | — |
 | nginx-proxy | 80 / 443 | — |
 
 ## .env — variáveis-chave
 
-`PUID`/`PGID`, `TZ=America/Sao_Paulo`, `LOCAL_IP` (auto), `TAILSCALE_IP=100.64.0.10`.
+`PUID`/`PGID`, `TZ=America/Sao_Paulo`, `LOCAL_IP` (domínio confiável adicional do Nextcloud), `TAILSCALE_IP=100.64.0.10`.
 Segredos: `PIHOLE_PASSWORD`, `MYSQL_*`, `NEXTCLOUD_ADMIN_*`, `CLOUDFLARE_TUNNEL_TOKEN`.
-Bot: `TELEGRAM_TOKEN`, `TELEGRAM_USER_ID`, `TELEGRAM_GUEST_IDS`, `OLLAMA_MODEL`, `GUEST_MODEL`, `WHISPER_MODEL`, `CLAUDE_ENABLED`, `OLLAMA_THINK`.
-APIs opcionais: `JELLYFIN_API_KEY`, `PLEX_TOKEN`, `BAZARR_API_KEY`.
+Bot: `TELEGRAM_TOKEN`, um `TELEGRAM_USER_ID`, `WHISPER_MODEL`.
+APIs opcionais: `JELLYFIN_API_KEY`, `BAZARR_API_KEY`.
 
 ## Segredos & git
 
-`.env`, `config/`, `media/`, `downloads/`, `.claude_bot_sessions.json`, `.ollama_history.json` — todos no `.gitignore`. `docker-compose.yml` usa apenas `${VAR}`, nunca valores literais.
+`.env`, `config/`, `media/`, `downloads/` — todos no `.gitignore`. `docker-compose.yml` usa apenas `${VAR}`, nunca valores literais.
 
 ## API keys dos serviços
 
@@ -54,7 +52,7 @@ python3 -c "import xml.etree.ElementTree as ET; print(ET.parse('./config/radarr/
 
 ## Segurança de rede
 
-Jellyfin, Nextcloud e nginx-proxy vinculam portas **apenas** em `${LOCAL_IP}` e `${TAILSCALE_IP}` (não em `0.0.0.0`). Se o IP LAN mudar: `./update-local-ip.sh`. Automatizado via systemd (`media-local-ip.service`) e NetworkManager dispatcher.
+As portas publicadas pelo Compose usam interfaces IPv4 genéricas e não são publicadas em IPv6. Um timer de usuário detecta a mudança de rota e atualiza `LOCAL_IP`, os trusted domains do Nextcloud e o DNS LAN do Mockingbird, reiniciando apenas Nextcloud e Pi-hole quando necessário. O firewall do host/roteador continua sendo o controle de acesso entre redes.
 
 ## Hardware transcoding (Jellyfin)
 
@@ -66,11 +64,11 @@ Pi-hole resolve `*.lab` → `100.64.0.10` (Tailscale) via `config/pihole/etc-dns
 
 **Gotchas:** qBittorrent exige `Host qbittorrent:8080` (não `$host`) — senão 401/CSRF. Homarr precisa de `HOSTNAME=0.0.0.0` no compose.
 
-Sem Tailscale na LAN: usar IP direto (ex: `http://192.168.0.11:8096`).
+Sem Tailscale na LAN: usar IP direto (ex: `http://192.168.0.10:8096`).
 
 ## Tailscale
 
-Host: nó `homelab`, IP `100.64.0.10`. Subnet router `192.168.0.0/24`. SSH habilitado. Ethernet `enp2s0` (`192.168.0.11`) / WiFi `wlp3s0` (`192.168.0.14`) — `update-local-ip.sh` detecta qual está ativo.
+Host: nó `homelab`, IP `100.64.0.10`. Subnet router `192.168.0.0/24`. SSH habilitado. Ethernet `enp3s0f0` e Wi-Fi `wlp2s0`; as portas principais não dependem dos IPs DHCP dessas interfaces.
 
 ## Bot Telegram (Marvin)
 
@@ -84,36 +82,15 @@ systemctl --user status telegram-bot
 
 **Atenção:** erro de sintaxe causa crash-loop a cada 10s. Sempre conferir logs após restart.
 
-### Auth do Claude CLI
+### Acesso e modelo
 
-O OAuth do CLI expira e, quando o refresh falha, ele **zera** os tokens em
-`~/.claude/.credentials.json` (`accessToken`/`refreshToken` viram `""`). O bot detecta isso em
-três pontos: no boot, num job a cada 30 min e em cada chamada ao CLI (`error:
-"authentication_failed"` no stream, `is_error` + texto no `result`). Avisa o master no Telegram
-(1 aviso a cada 24 horas) e o estado aparece em `/info`.
+O bot aceita exatamente um `TELEGRAM_USER_ID`; configuração vazia, inválida ou múltipla fecha o acesso. Usuários não autorizados só podem consultar o próprio `/id`.
 
-Renovar exige login interativo no host, como `homelab`: `claude` → `/login`. Não precisa reiniciar
-o bot — o CLI é um subprocesso novo a cada chamada.
-
-### Tiers de acesso
-
-- **Master** (`TELEGRAM_USER_ID`): tudo, Claude com `--dangerously-skip-permissions`
-- **Guest** (`TELEGRAM_GUEST_IDS`): apenas Claude Sonnet, sem acesso a filesystem/shell
-- **Desconhecido**: só `/id`
-
-### Roteamento (route_and_reply)
-
-1. Mensagem contém "claude" → força Claude CLI (master; guest respeita `CLAUDE_ENABLED`)
-2. Modelo local classifica TASK vs CHAT → TASK vai ao Claude, CHAT responde localmente
-3. Resposta local dispara `_cannot_answer` → escala para Claude
-4. Erro no router → Claude por padrão
-5. `CLAUDE_ENABLED=false` → só master com "claude" usa Claude; demais ficam no Ollama
-
-Emojis: 👾 = Claude, ⚡️ = Ollama.
+Mensagens usam Codex GPT-6 Luna em sessão efêmera, sandbox somente leitura, raciocínio baixo, timeout de três minutos e intervalo de 15 segundos. Comandos administrativos predefinidos exigem o ID autorizado.
 
 ### Config `.env` vs unit systemd
 
-Unit fixa apenas `OLLAMA_URL`, `WORKSPACE`, `LD_LIBRARY_PATH`. Tudo mais vive no `.env`. `OLLAMA_MODEL` no `.env` é a fonte de verdade (editar + restart muda o modelo).
+Unit fixa `WORKSPACE` e `LD_LIBRARY_PATH`; demais opções vivem no `.env`. O Codex CLI é encontrado em `~/.local/bin/codex` e usa a autenticação do usuário.
 
 ### Editar o bot
 
@@ -121,4 +98,4 @@ Unit fixa apenas `OLLAMA_URL`, `WORKSPACE`, `LD_LIBRARY_PATH`. Tudo mais vive no
 2. `systemctl --user restart telegram-bot` ou `/reboot` pelo Telegram
 3. Conferir logs — edição ruim causa crash-loop
 
-`bot/CLAUDE.md` (não este arquivo) é carregado pelo subprocesso Claude CLI do bot.
+O bot não inicia subprocessos de Claude; somente o ID administrador configurado pode usar o assistente.

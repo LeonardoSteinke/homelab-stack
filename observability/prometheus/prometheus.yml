@@ -51,7 +51,6 @@ scrape_configs:
           - http://lidarr:8686
           - http://bazarr:6767
           - http://qbittorrent:8080
-          - http://ollama:11434/api/tags
           - http://timetracker:3000
           - http://mockingbird-frontend/health
           - http://mockingbird-backend:3000/health
