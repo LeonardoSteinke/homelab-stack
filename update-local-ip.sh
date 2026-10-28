@@ -56,8 +56,9 @@ case "${1:---apply}" in
         STORED_IP="$(awk -F= '$1 == "LOCAL_IP" {print substr($0, index($0, "=") + 1); exit}' "$ENV_FILE")"
         STORED_SERVER_IP="$(awk -F= '$1 == "SERVER_IP" {print substr($0, index($0, "=") + 1); exit}' "$ENV_FILE")"
         APPLIED_IP="$(cat "$APPLIED_IP_FILE" 2>/dev/null || true)"
+        KAZARI_DNS_RULE='server=/kazari.seudominio.com.br/#'
         DNS_CHANGED=0
-        if [[ ! -f "$DNS_FILE" ]] || ! grep -qxF "address=/seudominio.com.br/$CURRENT_IP" "$DNS_FILE"; then
+        if [[ ! -f "$DNS_FILE" ]] || ! grep -qxF "address=/seudominio.com.br/$CURRENT_IP" "$DNS_FILE" || ! grep -qxF "$KAZARI_DNS_RULE" "$DNS_FILE"; then
             DNS_CHANGED=1
         fi
         ENV_CHANGED=0
@@ -80,7 +81,7 @@ case "${1:---apply}" in
             exit 0
         fi
         if [[ "$DNS_CHANGED" == 1 ]]; then
-            printf 'address=/seudominio.com.br/%s\n' "$CURRENT_IP" > "$DNS_FILE"
+            printf 'address=/seudominio.com.br/%s\n%s\n' "$CURRENT_IP" "$KAZARI_DNS_RULE" > "$DNS_FILE"
         fi
         python3 - "$ENV_FILE" "$CURRENT_IP" <<'PYTHON_ENV'
 import os, stat, sys, tempfile
