@@ -36,6 +36,7 @@ host ele roda como serviço `systemd`; alternativamente, configure
 |---|---|---|
 | Mockingbird | seudominio.com.br / api.seudominio.com.br | Tailscale-only |
 | TimeTracker | timetracker.seudominio.com.br | Público (Cloudflare Tunnel) |
+| Kazari | kazari.lab | Tailscale-only |
 
 ---
 
