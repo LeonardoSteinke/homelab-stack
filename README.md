@@ -22,8 +22,8 @@ de qualquer lugar, sem abrir portas no roteador.
 
 Host atual: **Mac mini 7,1** (Intel Core i5-4260U), Ubuntu 24.04 LTS, x86-64.
 Ethernet é a rota preferida; Wi-Fi fica como alternativa. As portas Docker não
-ficam presas a um IP, e um timer atualiza o IP confiável do Nextcloud e o registro
-DNS local quando a rota muda.
+ficam presas a um IP, e um timer atualiza o registro DNS local quando a
+rota muda.
 
 ## ✨ Destaques
 
@@ -69,12 +69,13 @@ Acesso e administração por cima de tudo: **Tailscale** (VPN) + nomes **`.lab`*
 | **qBittorrent** | Cliente de torrent | `qbit.lab` |
 | **Jellyfin** | Media server (principal) | `jellyfin.lab` |
 | **Homarr** | Dashboard | `home.lab` |
-| **Nextcloud** | Drive self-hosted | `nextcloud.lab` |
 | **Pi-hole** | DNS + ad-block + resolver `.lab` | `pihole.lab` |
 | **Portainer** | Gerência de containers | — |
 | **nginx-proxy** | Proxy reverso (`.lab`) | — |
 | **cloudflared** | Cloudflare Tunnel opcional (`systemd` no host ou perfil Docker) | — |
 | **Grafana + Prometheus + Loki** | Métricas, logs e alertas | `grafana.lab` |
+
+Com compose próprio em `projects/`: **Immich** (fotos e vídeos, `immich.lab`).
 
 Fora do compose, rodando no host: o **bot Marvin** e o **Tailscale**.
 
@@ -90,8 +91,8 @@ serviço `cloudflared` instalado no host. Para usar a versão Docker, configure
 
 As portas publicadas pelo Docker usam `0.0.0.0` em IPv4 para atender Ethernet,
 Wi-Fi e Tailscale; não são publicadas em IPv6. O NetworkManager mantém Ethernet
-como rota preferencial e Wi-Fi como alternativa. Um timer atualiza o IP confiável
-do Nextcloud e o DNS local do Mockingbird a cada 30 segundos, sem recriar a stack.
+como rota preferencial e Wi-Fi como alternativa. Um timer confere o IP LAN
+e atualiza o DNS local do Mockingbird a cada 30 segundos, sem recriar a stack.
 Como os serviços ficam acessíveis nas interfaces IPv4 locais, o firewall do
 host/roteador controla o acesso a partir de outras redes.
 
@@ -126,7 +127,7 @@ Com **Tailscale** ligado no dispositivo, tudo abre por nome, em casa ou fora:
 | 🧭 Dashboard | **http://home.lab** |
 | 🎬 Filmes/Séries | http://jellyfin.lab · http://radarr.lab · http://sonarr.lab |
 | 📥 Downloads | http://qbit.lab |
-| ☁️ Drive | https://nextcloud.lab |
+| 📷 Fotos | http://immich.lab |
 
 Na LAN sem Tailscale, use o IP do servidor com a porta (ex.: `http://<ip>:8096`).
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Backup diário do homelab: dumps de banco, configs dos serviços, .env e dados dos projetos.
-# Não inclui mídia (media/, downloads/) nem os arquivos de usuário do Nextcloud (nextcloud_data/).
+# Não inclui mídia (media/, downloads/) nem fotos do Immich (projects/immich/library).
 # Uso: ./backup.sh            (destino padrão: ~/backups/homelab, mantém 7 dias)
 #      BACKUP_DIR=/mnt/disco KEEP_DAYS=14 ./backup.sh
 set -euo pipefail
@@ -18,15 +18,18 @@ trap 'rm -rf "$TMP"; log "ERRO: backup falhou"' ERR
 
 mkdir -p "$TMP"
 
-log "Nextcloud (MariaDB)"
-docker exec nextcloud_db sh -c \
-  'exec mariadb-dump -uroot -p"$MYSQL_ROOT_PASSWORD" --single-transaction --routines --events --all-databases' \
-  | gzip > "$TMP/nextcloud_db.sql.gz"
-
 if docker ps --format '{{.Names}}' | grep -qx mockingbird-postgres; then
   log "Mockingbird (PostgreSQL)"
   docker exec mockingbird-postgres sh -c 'exec pg_dumpall -U "$POSTGRES_USER"' \
     | gzip > "$TMP/mockingbird_postgres.sql.gz"
+fi
+
+if docker ps --format '{{.Names}}' | grep -qx immich_postgres; then
+  # Metadados do Immich (álbuns, rostos nomeados, favoritos). As fotos em
+  # projects/immich/library NÃO entram aqui — copiar para disco externo/nuvem.
+  log "Immich (PostgreSQL)"
+  docker exec immich_postgres sh -c 'exec pg_dumpall --clean --if-exists -U "$POSTGRES_USER"' \
+    | gzip > "$TMP/immich_postgres.sql.gz"
 fi
 
 log "Configs, .env e dados dos projetos"
@@ -37,8 +40,6 @@ docker run --rm \
     set -e
     cd /src
     tar czf /dst/files.tar.gz \
-      --exclude="config/nextcloud_db" \
-      --exclude="config/nextcloud" \
       --exclude="config/jellyfin/cache" --exclude="config/jellyfin/transcodes" \
       --exclude="config/*/logs" --exclude="config/*/MediaCover" \
       --exclude="config/jellyfin/metadata" \
@@ -48,8 +49,6 @@ docker run --rm \
       --exclude="*.log" --exclude="*/node_modules" \
       .env config bot observability \
       $(ls -d projects/*/.env projects/*/data 2>/dev/null)
-    tar czf /dst/nextcloud_config.tar.gz \
-      config/nextcloud/config config/nextcloud/custom_apps config/nextcloud/themes
     chown -R '"$(id -u):$(id -g)"' /dst
   '
 

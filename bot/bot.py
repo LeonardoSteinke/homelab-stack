@@ -97,7 +97,7 @@ SERVICES_LIST = [
     ("Bazarr",      6767, "bazarr.lab"),
     ("Prowlarr",    9696, "prowlarr.lab"),
     ("Lidarr",      8686, "lidarr.lab"),
-    ("Nextcloud",   8181, "nextcloud.lab"),
+    ("Immich",      2283, "immich.lab"),
     ("Pi-hole",     8053, "pihole.lab"),
     ("Homarr",      7575, "home.lab"),
     ("Portainer",   9000, None),

@@ -97,15 +97,6 @@ if [[ ! -f .env ]]; then
   read -rsp "  Senha do Pi-hole: " PH_PASS; echo
   sed -i "s/^PIHOLE_PASSWORD=.*/PIHOLE_PASSWORD=$PH_PASS/" .env
 
-  read -rsp "  Senha MySQL root (Nextcloud): " MR_PASS; echo
-  sed -i "s/^MYSQL_ROOT_PASSWORD=.*/MYSQL_ROOT_PASSWORD=$MR_PASS/" .env
-
-  read -rsp "  Senha MySQL usuario nextcloud: " MU_PASS; echo
-  sed -i "s/^MYSQL_PASSWORD=.*/MYSQL_PASSWORD=$MU_PASS/" .env
-
-  read -rsp "  Senha admin Nextcloud: " NC_PASS; echo
-  sed -i "s/^NEXTCLOUD_ADMIN_PASSWORD=.*/NEXTCLOUD_ADMIN_PASSWORD=$NC_PASS/" .env
-
   read -rp "  Usuário OpenSubtitles.com (deixe vazio para pular): " OS_USER
   read -rsp "  Senha OpenSubtitles.com: " OS_PASS; echo
   sed -i "s/^OPENSUBTITLES_USER=.*/OPENSUBTITLES_USER=$OS_USER/" .env
@@ -193,7 +184,7 @@ step "4/7 · Estrutura de pastas"
 
 mkdir -p \
   config/{prowlarr,radarr,sonarr,lidarr,qbittorrent,jellyfin/cache} \
-  config/{bazarr,nextcloud,nginx-proxy/{conf.d,ssl}} \
+  config/{bazarr,nginx-proxy/{conf.d,ssl}} \
   config/{pihole/etc-pihole,pihole/etc-dnsmasq.d} \
   config/homarr/{configs,icons,data} \
   media/{filmes,series,musicas} \
@@ -377,15 +368,13 @@ credentials-file: ${CREDS_FILE}
 ingress:
   - hostname: home.${DOMAIN}
     service: http://localhost:7575
-  - hostname: nextcloud.${DOMAIN}
-    service: http://localhost:8181
   - hostname: jellyfin.${DOMAIN}
     service: http://localhost:8096
   - service: http_status:404
 CFEOF
 
     # Cria registros DNS
-    for subdomain in home nextcloud jellyfin; do
+    for subdomain in home jellyfin; do
       cloudflared tunnel route dns "$TUNNEL_ID" "${subdomain}.${DOMAIN}" 2>/dev/null && \
         log "DNS criado: ${subdomain}.${DOMAIN}" || \
         warn "DNS ${subdomain}.${DOMAIN}: já existe ou erro — verifique no painel Cloudflare"
@@ -436,12 +425,11 @@ echo ""
 echo "  INTERNET (Cloudflare Tunnel):"
 echo "    Dashboard   → https://home.${DOMAIN}"
 echo "    Jellyfin    → https://jellyfin.${DOMAIN}"
-echo "    Nextcloud   → https://nextcloud.${DOMAIN}"
 echo ""
 echo "  LAN (${SERVER_IP}):"
 echo "    Dashboard   → http://${SERVER_IP}:7575  (Homarr)"
 echo "    Jellyfin    → http://${SERVER_IP}:8096"
-echo "    Nextcloud   → http://${SERVER_IP}:8181"
+echo "    Immich      → http://${SERVER_IP}:2283  (projects/immich)"
 echo "    Radarr      → http://${SERVER_IP}:7878"
 echo "    Sonarr      → http://${SERVER_IP}:8989"
 echo "    Prowlarr    → http://${SERVER_IP}:9696"

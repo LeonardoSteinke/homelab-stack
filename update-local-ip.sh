@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mantém Nextcloud e DNS local alinhados à rota Ethernet/Wi-Fi atual.
+# Mantém LOCAL_IP/SERVER_IP do .env e o DNS LAN (Pi-hole) alinhados à rota Ethernet/Wi-Fi atual.
 # Os serviços usam bindings IPv4 genéricos; não é preciso recriar a stack inteira.
 set -euo pipefail
 
@@ -14,7 +14,7 @@ install_timer() {
     mkdir -p "$UNIT_DIR"
     cat > "$UNIT_DIR/media-local-ip.service" <<UNIT
 [Unit]
-Description=Atualiza IP LAN confiável do Nextcloud e DNS do homelab
+Description=Atualiza IP LAN e DNS do homelab
 After=network-online.target docker.service
 
 [Service]
@@ -71,7 +71,7 @@ case "${1:---apply}" in
         fi
         if [[ "$1" == "--check" ]]; then
             if [[ "$ENV_CHANGED" == 0 && "$DNS_CHANGED" == 0 && "$RECONCILE" == 0 ]]; then
-                echo "IP LAN, DNS e trusted domains já estão atualizados ($CURRENT_IP)."
+                echo "IP LAN e DNS já estão atualizados ($CURRENT_IP)."
             else
                 echo "IP da rota: $CURRENT_IP; .env: $ENV_CHANGED; DNS: $DNS_CHANGED; containers: $RECONCILE."
             fi
@@ -111,45 +111,6 @@ finally:
     if os.path.exists(temporary):
         os.unlink(temporary)
 PYTHON_ENV
-        if [[ "$RECONCILE" == 1 ]]; then
-            docker compose -f "$WORKSPACE/docker-compose.yml" up -d nextcloud
-            CURRENT_DOMAIN="$(awk -F= '$1 == "DOMAIN" {print substr($0, index($0, "=") + 1); exit}' "$ENV_FILE")"
-            python3 - "$WORKSPACE" "$CURRENT_IP" "$CURRENT_DOMAIN" <<'PYTHON_TRUST'
-import ipaddress, json, subprocess, sys, time
-workspace, current_ip, public_domain = sys.argv[1:]
-def docker(*args):
-    return subprocess.run(["docker", "compose", "-f", workspace + "/docker-compose.yml", *args],
-                          cwd=workspace, text=True, capture_output=True, check=True)
-for _ in range(20):
-    status = docker("exec", "-T", "nextcloud", "php", "occ", "status")
-    if status.returncode == 0:
-        break
-    time.sleep(2)
-else:
-    raise SystemExit("Nextcloud ainda não aceita comandos occ; nova tentativa no próximo ciclo.")
-result = docker("exec", "-T", "nextcloud", "php", "occ", "config:system:get",
-                "trusted_domains", "--output=json")
-domains = json.loads(result.stdout)
-def is_old_lan_ip(value):
-    try:
-        address = ipaddress.ip_address(value)
-        return address.version == 4 and address.is_private
-    except ValueError:
-        return False
-updated = [domain for domain in domains if not is_old_lan_ip(domain)]
-if public_domain:
-    nextcloud_domain = "nextcloud." + public_domain
-    if nextcloud_domain not in updated:
-        updated.append(nextcloud_domain)
-if current_ip not in updated:
-    updated.append(current_ip)
-for index, domain in enumerate(updated):
-    docker("exec", "-T", "nextcloud", "php", "occ", "config:system:set", "trusted_domains",
-           str(index), "--value", domain)
-for index in range(len(domains) - 1, len(updated) - 1, -1):
-    docker("exec", "-T", "nextcloud", "php", "occ", "config:system:delete", "trusted_domains", str(index))
-PYTHON_TRUST
-        fi
         if [[ "$DNS_CHANGED" == 1 || "$RECONCILE" == 1 ]]; then
             docker compose -f "$WORKSPACE/docker-compose.yml" up -d pihole
             docker compose -f "$WORKSPACE/docker-compose.yml" restart pihole
@@ -158,7 +119,7 @@ PYTHON_TRUST
             mkdir -p "$STATE_DIR"
             printf '%s\n' "$CURRENT_IP" > "$APPLIED_IP_FILE"
         fi
-        echo "IP LAN, trusted domains e DNS reconciliados para $CURRENT_IP."
+        echo "IP LAN e DNS reconciliados para $CURRENT_IP."
         ;;
     *)
         echo "Uso: $0 [--install|--apply|--check]" >&2

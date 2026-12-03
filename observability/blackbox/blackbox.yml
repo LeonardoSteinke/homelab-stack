@@ -17,14 +17,6 @@ modules:
       preferred_ip_protocol: ip4
       headers:
         Host: home.lab
-  http_nextcloud:
-    prober: http
-    timeout: 10s
-    http:
-      method: GET
-      preferred_ip_protocol: ip4
-      headers:
-        Host: nextcloud.lab
   http_pihole:
     prober: http
     timeout: 10s

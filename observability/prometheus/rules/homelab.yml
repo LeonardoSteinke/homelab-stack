@@ -64,7 +64,7 @@ groups:
           description: "{{ $labels.name }} reiniciou nos últimos 15 minutos."
 
       - alert: EssentialContainerMissing
-        expr: absent(container_last_seen{name="nginx-proxy"}) or absent(container_last_seen{name="nextcloud"}) or absent(container_last_seen{name="jellyfin"})
+        expr: absent(container_last_seen{name="nginx-proxy"}) or absent(container_last_seen{name="immich_server"}) or absent(container_last_seen{name="jellyfin"})
         for: 3m
         labels:
           severity: critical

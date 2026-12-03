@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Docker Compose media server stack. 14 containers na stack principal (`media_net`, `nextcloud_net`); observabilidade (`--profile observability`), `postgres_lab` (`manual`) e `cloudflared` (`cloudflare`) são profiles opcionais. Projetos em `projects/` (kazari, mockingbird, timetracker) têm compose próprio. Bot Telegram (Marvin), Tailscale e `cloudflared` (systemd do sistema) rodam no **host**.
+Docker Compose media server stack. 12 containers na stack principal (`media_net`); observabilidade (`--profile observability`), `postgres_lab` (`manual`) e `cloudflared` (`cloudflare`) são profiles opcionais. Projetos em `projects/` (kazari, mockingbird, timetracker, immich) têm compose próprio. Bot Telegram (Marvin), Tailscale e `cloudflared` (systemd do sistema) rodam no **host**.
 
 ## Comandos rápidos
 
@@ -27,15 +27,15 @@ bash setup.sh                     # provisioning inicial
 | qBittorrent | 8080 | qbit.lab |
 | Jellyfin | 8096 | jellyfin.lab |
 | Homarr | 7575 | home.lab |
-| Nextcloud | 8181 / 443 | nextcloud.lab |
 | Pi-hole | 53 / 8053 | pihole.lab |
+| Immich (`projects/immich`) | 2283 | immich.lab |
 | Portainer | 9000 | — |
 | nginx-proxy | 80 / 443 | — |
 
 ## .env — variáveis-chave
 
-`PUID`/`PGID`, `TZ=America/Sao_Paulo`, `LOCAL_IP` (domínio confiável adicional do Nextcloud), `TAILSCALE_IP=100.64.0.10`.
-Segredos: `PIHOLE_PASSWORD`, `MYSQL_*`, `NEXTCLOUD_ADMIN_*`, `CLOUDFLARE_TUNNEL_TOKEN`.
+`PUID`/`PGID`, `TZ=America/Sao_Paulo`, `LOCAL_IP`/`SERVER_IP` (IP LAN atual, mantido pelo timer), `TAILSCALE_IP=100.64.0.10`.
+Segredos: `PIHOLE_PASSWORD`, `CLOUDFLARE_TUNNEL_TOKEN`.
 Bot: `TELEGRAM_TOKEN`, um `TELEGRAM_USER_ID`, `WHISPER_MODEL`.
 APIs opcionais: `JELLYFIN_API_KEY`, `BAZARR_API_KEY`.
 
@@ -53,19 +53,20 @@ python3 -c "import xml.etree.ElementTree as ET; print(ET.parse('./config/radarr/
 
 ## Segurança de rede
 
-As portas publicadas pelo Compose usam interfaces IPv4 genéricas e não são publicadas em IPv6. Um timer de usuário detecta a mudança de rota e atualiza `LOCAL_IP`, os trusted domains do Nextcloud e o DNS LAN do Mockingbird, reiniciando apenas Nextcloud e Pi-hole quando necessário. O firewall do host/roteador continua sendo o controle de acesso entre redes.
+As portas publicadas pelo Compose usam interfaces IPv4 genéricas e não são publicadas em IPv6. Um timer de usuário detecta a mudança de rota e atualiza `LOCAL_IP`/`SERVER_IP` e o DNS LAN do Mockingbird, reiniciando apenas o Pi-hole quando necessário. Nome desconhecido em 80/443 redireciona para `home.lab`. O firewall do host/roteador continua sendo o controle de acesso entre redes.
 
 ## Backup e timers do host
 
 Timers systemd de usuário (`~/.config/systemd/user/`, linger ativo):
 
-- `homelab-backup.timer` — 04:00 diário, roda `backup.sh` → `~/backups/homelab/<data>/` (7 dias). Inclui dump do MariaDB do Nextcloud, `pg_dumpall` do Mockingbird, `config/` (sem metadados do Jellyfin, listas do Pi-hole e código do Nextcloud), `.env`, `bot/`, `observability/` e `projects/*/{.env,data}`. **Não inclui** `media/`, `downloads/` nem `nextcloud_data/` (~46 GB). Fica no mesmo disco: copiar para disco externo/nuvem para proteger contra falha do disco.
-- `nextcloud-cron.timer` — a cada 5 min, `cron.php` (modo `cron` do Nextcloud; janela de manutenção às 03:00 BRT).
+- `homelab-backup.timer` — 04:00 diário, roda `backup.sh` → `~/backups/homelab/<data>/` (7 dias). Inclui `pg_dumpall` do Mockingbird e do Immich, `config/` (sem metadados do Jellyfin e listas do Pi-hole), `.env`, `bot/`, `observability/` e `projects/*/{.env,data}`. **Não inclui** `media/`, `downloads/` nem as fotos do Immich (`projects/immich/library`, ~31 GB). Fica no mesmo disco: copiar para disco externo/nuvem para proteger contra falha do disco.
 - `media-local-ip.timer` — a cada 30 s, `update-local-ip.sh --apply`.
 
-## Nextcloud
+## Immich (fotos)
 
-Imagem fixada em versão principal (`nextcloud:35`). O Nextcloud só atualiza **uma versão principal por vez**: para subir, trocar para `36`, `docker compose pull nextcloud && docker compose up -d nextcloud`, conferir `occ status`. Nunca voltar para `latest`. Rodar `./backup.sh` antes.
+Compose próprio em `projects/immich` (v3 fixada; atualizar uma versão principal por vez, lendo as notas da release). Substituiu o Nextcloud (removido em 2026-12-03; dump final em `~/backups/nextcloud-removido-2026-12-03/`). Backup do iPhone pelo app do Immich. Biblioteca em `projects/immich/library` (template `{{y}}/{{MM}}`), **fora do `backup.sh`** — só o dump do Postgres entra.
+
+Máquina fraca (i5-4260U): `mem_limit` em todos os containers, concorrência 1 em thumbnails/IA, OCR e transcodificação de vídeo **desligados** (config salva no banco, tabela `system_metadata`, chave `system-config`). A GPU Haswell não acelera a IA (OpenVINO) nem decodifica HEVC.
 
 ## Hardware transcoding (Jellyfin)
 

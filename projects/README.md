@@ -37,6 +37,7 @@ host ele roda como serviço `systemd`; alternativamente, configure
 | Mockingbird | seudominio.com.br / api.seudominio.com.br | Tailscale-only |
 | TimeTracker | timetracker.seudominio.com.br | Público (Cloudflare Tunnel) |
 | Kazari | kazari.seudominio.com.br | Público (Tunnel, código de cadastro e login) |
+| Immich | immich.lab (porta 2283) | LAN/Tailscale |
 
 ---
 

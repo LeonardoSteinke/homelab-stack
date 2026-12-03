@@ -7,8 +7,6 @@ x-logging: &default-logging
 networks:
   media_net:
     driver: bridge
-  nextcloud_net:
-    driver: bridge
   observability_net:
     driver: bridge
 
@@ -200,24 +198,7 @@ services:
       - "0.0.0.0:80:80"
       - "0.0.0.0:443:443"
     networks:
-      - nextcloud_net
       - media_net
-    restart: unless-stopped
-    logging: *default-logging
-
-  # ─── BANCO DE DADOS (NEXTCLOUD) ─────────────────────────────────────────────
-  nextcloud_db:
-    image: mariadb:lts
-    container_name: nextcloud_db
-    environment:
-      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD}
-      - MYSQL_DATABASE=nextcloud
-      - MYSQL_USER=nextcloud
-      - MYSQL_PASSWORD=${MYSQL_PASSWORD}
-    volumes:
-      - ./config/nextcloud_db:/var/lib/mysql
-    networks:
-      - nextcloud_net
     restart: unless-stopped
     logging: *default-logging
 
@@ -242,32 +223,6 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
-    logging: *default-logging
-
-  # ─── DRIVE SELF-HOSTED ───────────────────────────────────────────────────────
-  nextcloud:
-    image: nextcloud:35
-    container_name: nextcloud
-    depends_on:
-      - nextcloud_db
-    environment:
-      - MYSQL_HOST=nextcloud_db
-      - MYSQL_DATABASE=nextcloud
-      - MYSQL_USER=nextcloud
-      - MYSQL_PASSWORD=${MYSQL_PASSWORD}
-      - NEXTCLOUD_ADMIN_USER=${NEXTCLOUD_ADMIN_USER}
-      - NEXTCLOUD_ADMIN_PASSWORD=${NEXTCLOUD_ADMIN_PASSWORD}
-      # Tailscale IP adicionado: Nextcloud rejeita requests de hosts não listados aqui
-      - NEXTCLOUD_TRUSTED_DOMAINS=localhost nextcloud.lab ${LOCAL_IP} ${TAILSCALE_IP} nextcloud.${DOMAIN:-seudominio.com.br}
-    volumes:
-      - ./config/nextcloud:/var/www/html
-      - ./nextcloud_data:/var/www/html/data
-    ports:
-      # Bind IPv4 genérico: não depende do IP local e não publica a porta em IPv6.
-      - "0.0.0.0:8181:80"
-    networks:
-      - nextcloud_net
-    restart: unless-stopped
     logging: *default-logging
 
   # ─── DNS COM BLOQUEIO DE ADS ─────────────────────────────────────────────────
@@ -312,7 +267,6 @@ services:
       - "0.0.0.0:7575:7575"
     networks:
       - media_net
-      - nextcloud_net
     restart: unless-stopped
     logging: *default-logging
 
@@ -327,7 +281,6 @@ services:
       - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}
     networks:
       - media_net
-      - nextcloud_net
     restart: unless-stopped
     logging: *default-logging
 
@@ -360,7 +313,7 @@ services:
       - ./observability/prometheus:/etc/prometheus:ro
       - prometheus_data:/prometheus
     expose: ["9090"]
-    networks: [observability_net, media_net, nextcloud_net]
+    networks: [observability_net, media_net]
     restart: unless-stopped
     logging: *default-logging
     depends_on: [alertmanager, node-exporter, cadvisor, blackbox-exporter]
@@ -481,6 +434,6 @@ services:
     volumes:
       - ./observability/blackbox:/etc/blackbox:ro
     expose: ["9115"]
-    networks: [observability_net, media_net, nextcloud_net]
+    networks: [observability_net, media_net]
     restart: unless-stopped
     logging: *default-logging

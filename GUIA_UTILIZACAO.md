@@ -1,8 +1,8 @@
 # Guia de Utilização — Media Server
 
 Homelab v2 no **Mac mini 7,1** com Ubuntu 24.04 e Docker. Ethernet `192.168.0.10`
-é a rota preferida; Wi-Fi `192.168.0.15` é fallback. O watcher atualiza Nextcloud
-e o DNS local após mudanças de IP. Acesso recomendado: **Tailscale ligado + nomes `.lab`**
+é a rota preferida; Wi-Fi `192.168.0.15` é fallback. O watcher atualiza o DNS
+local após mudanças de IP. Acesso recomendado: **Tailscale ligado + nomes `.lab`**
 (funcionam em casa e fora). O painel central é o **Homarr** em `http://home.lab`.
 
 ---
@@ -16,7 +16,7 @@ Tailscale, na LAN, use o IP direto com a porta.
 |---|---|---|
 | **Homarr** (dashboard) | http://home.lab | http://192.168.0.10:7575 |
 | **Jellyfin** | http://jellyfin.lab | http://192.168.0.10:8096 |
-| **Nextcloud** | https://nextcloud.lab | http://192.168.0.10:8181 |
+| **Immich** (fotos) | http://immich.lab | http://192.168.0.10:2283 |
 | **Prowlarr** | http://prowlarr.lab | http://192.168.0.10:9696 |
 | **Radarr** | http://radarr.lab | http://192.168.0.10:7878 |
 | **Sonarr** | http://sonarr.lab | http://192.168.0.10:8989 |
@@ -196,20 +196,19 @@ Para resetar senha: pare o container, delete `config/qbittorrent/qBittorrent/qBi
 
 ---
 
-## Nextcloud — Drive self-hosted
+## Immich — fotos e vídeos
 
-**Link público:** https://nextcloud.seudominio.com.br
-**Link LAN:** http://192.168.0.10:8181
+**Link:** http://immich.lab (Tailscale) · **LAN:** http://192.168.0.10:2283
 
-Dados armazenados em `./nextcloud_data/` (não versionado).
+Substituiu o Nextcloud em 2026-12-03. Compose em `projects/immich/`, fotos em
+`projects/immich/library/` (pastas ano/mês, **fora do backup diário**).
 
-**App mobile:** Android e iOS — configure com `nextcloud.seudominio.com.br` ou `192.168.0.10:8181`.
+**App mobile:** Immich (iOS/Android) com backup automático. Em *Configurações →
+Rede*, use o IP da LAN em casa e `immich.lab` fora (via Tailscale).
 
-**Comandos de manutenção:**
 ```bash
-docker exec -u www-data nextcloud php occ status
-docker exec -u www-data nextcloud php occ files:scan --all
-docker exec -u www-data nextcloud php occ maintenance:mode --on
+cd projects/immich && docker compose ps        # status
+docker compose logs -f immich-server           # logs
 ```
 
 ---

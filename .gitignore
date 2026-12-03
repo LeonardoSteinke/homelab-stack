@@ -22,7 +22,6 @@ config/pihole/etc-dnsmasq.d/*
 # ─── Dados de mídia e downloads (dezenas de GB) ──────────────────────────────
 media/
 downloads/
-nextcloud_data/
 
 # ─── Python / venv do bot ────────────────────────────────────────────────────
 bot/venv/
