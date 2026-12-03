@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Docker Compose media server stack. 15 containers em duas redes (`media_net`, `nextcloud_net`). Bot Telegram (Marvin) e Tailscale rodam no **host** (fora do Docker).
+Docker Compose media server stack. 14 containers na stack principal (`media_net`, `nextcloud_net`); observabilidade (`--profile observability`), `postgres_lab` (`manual`) e `cloudflared` (`cloudflare`) são profiles opcionais. Projetos em `projects/` (kazari, mockingbird, timetracker) têm compose próprio. Bot Telegram (Marvin), Tailscale e `cloudflared` (systemd do sistema) rodam no **host**.
 
 ## Comandos rápidos
 
@@ -12,6 +12,7 @@ docker compose restart <svc>      # reinicia
 docker compose down               # para tudo
 bash setup.sh                     # provisioning inicial
 ./update-local-ip.sh              # confere e atualiza trusted domains/DNS LAN
+./backup.sh                       # backup manual (bancos, configs, .env, projetos)
 ```
 
 ## Serviços e portas
@@ -54,6 +55,18 @@ python3 -c "import xml.etree.ElementTree as ET; print(ET.parse('./config/radarr/
 
 As portas publicadas pelo Compose usam interfaces IPv4 genéricas e não são publicadas em IPv6. Um timer de usuário detecta a mudança de rota e atualiza `LOCAL_IP`, os trusted domains do Nextcloud e o DNS LAN do Mockingbird, reiniciando apenas Nextcloud e Pi-hole quando necessário. O firewall do host/roteador continua sendo o controle de acesso entre redes.
 
+## Backup e timers do host
+
+Timers systemd de usuário (`~/.config/systemd/user/`, linger ativo):
+
+- `homelab-backup.timer` — 04:00 diário, roda `backup.sh` → `~/backups/homelab/<data>/` (7 dias). Inclui dump do MariaDB do Nextcloud, `pg_dumpall` do Mockingbird, `config/` (sem metadados do Jellyfin, listas do Pi-hole e código do Nextcloud), `.env`, `bot/`, `observability/` e `projects/*/{.env,data}`. **Não inclui** `media/`, `downloads/` nem `nextcloud_data/` (~46 GB). Fica no mesmo disco: copiar para disco externo/nuvem para proteger contra falha do disco.
+- `nextcloud-cron.timer` — a cada 5 min, `cron.php` (modo `cron` do Nextcloud; janela de manutenção às 03:00 BRT).
+- `media-local-ip.timer` — a cada 30 s, `update-local-ip.sh --apply`.
+
+## Nextcloud
+
+Imagem fixada em versão principal (`nextcloud:35`). O Nextcloud só atualiza **uma versão principal por vez**: para subir, trocar para `36`, `docker compose pull nextcloud && docker compose up -d nextcloud`, conferir `occ status`. Nunca voltar para `latest`. Rodar `./backup.sh` antes.
+
 ## Hardware transcoding (Jellyfin)
 
 Intel VAAPI/QSV via `/dev/dri`, GIDs `44` (video) e `992` (render). **HEVC encode não suportado**; H264 só em modo CQP (`-qp 26` alta qualidade, `-qp 28` menor). `encode_light.sh` cria versão leve de filmes pesados.
@@ -64,11 +77,13 @@ Pi-hole resolve `*.lab` → `100.64.0.10` (Tailscale) via `config/pihole/etc-dns
 
 **Gotchas:** qBittorrent exige `Host qbittorrent:8080` (não `$host`) — senão 401/CSRF. Homarr precisa de `HOSTNAME=0.0.0.0` no compose.
 
-Sem Tailscale na LAN: usar IP direto (ex: `http://192.168.0.10:8096`).
+Sem Tailscale na LAN: usar IP direto (ex: `http://192.168.0.12:8096`).
+
+FlareSolverr não publica porta: só o Prowlarr o usa, via `http://flaresolverr:8191` (indexers com tag `1`).
 
 ## Tailscale
 
-Host: nó `homelab`, IP `100.64.0.10`. Subnet router `192.168.0.0/24`. SSH habilitado. Ethernet `enp3s0f0` e Wi-Fi `wlp2s0`; as portas principais não dependem dos IPs DHCP dessas interfaces.
+Host: nó `homelab`, IP `100.64.0.10`. Subnet router `192.168.0.0/24`. SSH habilitado. Ethernet `enp3s0f0` (métrica 100, preferida) e Wi-Fi `wlp2s0` (métrica 600, failover); as portas principais não dependem dos IPs DHCP dessas interfaces.
 
 ## Bot Telegram (Marvin)
 

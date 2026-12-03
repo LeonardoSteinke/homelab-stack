@@ -26,7 +26,7 @@ somente como comandos predefinidos, protegidos pelo ID autorizado.
 
 ## Comandos
 
-`/status`, `/logs <serviço>`, `/restart <serviço>`, `/banco [on|off|status]`,
+`/status`, `/ip` (IP local do servidor), `/logs <serviço>`, `/restart <serviço>`, `/banco [on|off|status]`,
 `/links`, `/projects`, `/scan`, `/legendas`, `/rede`, `/info`, `/reboot`, `/id`,
 `/help` e `/ajuda`.
 

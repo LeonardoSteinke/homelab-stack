@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Assistente privado do homelab via Telegram: Codex somente leitura e Whisper."""
-import asyncio, logging, os, re, subprocess, tempfile, time, xml.etree.ElementTree as ET
+import asyncio, json, logging, os, re, subprocess, tempfile, time, xml.etree.ElementTree as ET
 from telegram import Update, BotCommand, BotCommandScopeChat
 from telegram.constants import ChatAction
+from telegram.error import NetworkError, TimedOut
 from telegram.ext import (
     Application, CommandHandler, ContextTypes, MessageHandler, filters,
 )
@@ -198,10 +199,29 @@ async def _tool_docker_status() -> str:
     try:
         r = await asyncio.to_thread(
             subprocess.run,
-            ["docker", "compose", "ps"],
+            ["docker", "compose", "ps", "--all", "--format", "json"],
             capture_output=True, text=True, cwd=WORKSPACE, timeout=15,
         )
-        return r.stdout or r.stderr or "(sem output)"
+        if r.returncode:
+            return f"⚠️ Não foi possível consultar os containers: {r.stderr.strip() or 'erro do Docker'}"
+        containers = [json.loads(line) for line in r.stdout.splitlines() if line.strip()]
+        if not containers:
+            return "📦 Nenhum container encontrado."
+        lines = ["📦 Status dos containers", ""]
+        for container in sorted(containers, key=lambda c: c.get("Name", "").lower()):
+            state = container.get("State", "unknown").lower()
+            health = container.get("Health", "").lower()
+            if state == "running" and health == "unhealthy":
+                icon, label = "🔴", "com falha de saúde"
+            elif state == "running" and health == "starting":
+                icon, label = "🟡", "iniciando verificação"
+            elif state == "running":
+                icon, label = "🟢", "rodando" + (" · saudável" if health == "healthy" else "")
+            else:
+                icon = "🔴" if state in ("exited", "dead") else "🟡"
+                label = {"exited": "parado", "dead": "com falha", "restarting": "reiniciando", "paused": "pausado", "created": "criado"}.get(state, state)
+            lines.append(f"{icon} {container.get('Name') or container.get('Service', 'desconhecido')} — {label}")
+        return "\n".join(lines)
     except Exception as e:
         return f"Erro: {e}"
 
@@ -379,7 +399,13 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 async def cmd_status(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await update.message.chat.send_action(ChatAction.TYPING)
     output = await _tool_docker_status()
-    await send_chunks(update, f"```\n{output}\n```")
+    await send_chunks(update, output)
+
+
+@master_only
+async def cmd_ip(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    local_ip, _ = await asyncio.to_thread(_address_snapshot)
+    await update.message.reply_text(f"🌐 IP local: {local_ip}")
 
 
 @master_only
@@ -398,6 +424,7 @@ async def cmd_ajuda(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "📋 *Comandos*\n\n"
         "/status — status dos containers\n"
+        "/ip — IP local do servidor\n"
         "/logs `<serviço>` — logs de um serviço\n"
         "/ajuda — esta mensagem\n\n"
         "💬 *Exemplos de mensagens:*\n"
@@ -414,7 +441,7 @@ async def cmd_ajuda(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 async def cmd_help(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "⚙️ *Comandos do administrador*\n\n"
-        "/status — estado dos containers\n/logs `<serviço>` — logs\n"
+        "/status — estado dos containers\n/ip — IP local do servidor\n/logs `<serviço>` — logs\n"
         "/restart `<serviço>` — reinicia container\n/banco `on|off|status` — PostgreSQL\n"
         "/links — endereços\n/projects — controle dos projetos\n"
         "/scan — sincronização de mídia\n/legendas — busca no Bazarr\n"
@@ -880,7 +907,8 @@ async def on_startup(app: Application):
     global WHISPER_MODEL
     public_cmds = [BotCommand("id", "mostra seu ID"), BotCommand("help", "ajuda")]
     admin_cmds = [
-        BotCommand("status", "status dos containers"), BotCommand("logs", "logs de um serviço"),
+        BotCommand("status", "status dos containers"), BotCommand("ip", "IP local do servidor"),
+        BotCommand("logs", "logs de um serviço"),
         BotCommand("restart", "reinicia um serviço"), BotCommand("banco", "controla PostgreSQL"),
         BotCommand("links", "endereços dos serviços"), BotCommand("projects", "controle dos projetos"),
         BotCommand("scan", "rescan e sync de mídia"), BotCommand("legendas", "busca no Bazarr"),
@@ -900,11 +928,22 @@ async def on_startup(app: Application):
     logger.info("Bot pronto")
 
 
+async def on_error(update: object, ctx: ContextTypes.DEFAULT_TYPE):
+    """Falhas de rede do Telegram (502, timeout) são passageiras: uma linha de aviso basta."""
+    err = ctx.error
+    if isinstance(err, (NetworkError, TimedOut)):
+        logger.warning("Falha passageira na API do Telegram: %s", err)
+        return
+    logger.error("Erro não tratado no bot", exc_info=err)
+
+
 def main():
     app = Application.builder().token(TELEGRAM_TOKEN).post_init(on_startup).build()
+    app.add_error_handler(on_error)
 
     app.add_handler(CommandHandler("start",    cmd_start))
     app.add_handler(CommandHandler("status",   cmd_status))
+    app.add_handler(CommandHandler("ip",       cmd_ip))
     app.add_handler(CommandHandler("logs",     cmd_logs))
     app.add_handler(CommandHandler("restart",  cmd_restart))
     app.add_handler(CommandHandler("banco",    cmd_banco))

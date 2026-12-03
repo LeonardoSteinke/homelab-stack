@@ -30,8 +30,8 @@ services:
     environment:
       - LOG_LEVEL=info
       - TZ=${TZ}
-    ports:
-      - "0.0.0.0:8191:8191"
+    # Só o Prowlarr usa (http://flaresolverr:8191 na media_net); sem porta publicada.
+    expose: ["8191"]
     networks:
       - media_net
     restart: unless-stopped
@@ -246,7 +246,7 @@ services:
 
   # ─── DRIVE SELF-HOSTED ───────────────────────────────────────────────────────
   nextcloud:
-    image: nextcloud:latest
+    image: nextcloud:35
     container_name: nextcloud
     depends_on:
       - nextcloud_db
