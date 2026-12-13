@@ -1,0 +1,10 @@
+# Sem isto o COPY leva o node_modules do host para a imagem, com binários
+# nativos compilados para outra glibc.
+**/node_modules
+**/dist
+.git
+.env
+.env.*
+!.env.example
+data
+*.log

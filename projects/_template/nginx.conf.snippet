@@ -1,15 +1,24 @@
 # Copiar este bloco para config/nginx-proxy/conf.d/projects.conf
-# Substituir SUBDOMAIN e CONTAINER_NAME conforme o .env do projeto
+# Substituir SUBDOMAIN e CONTAINER_NAME conforme o .env do projeto, depois:
+#   docker exec nginx-proxy nginx -t && docker exec nginx-proxy nginx -s reload
+# Público: adicionar o hostname no /etc/cloudflared/config.yml (httpHostHeader).
+#
+# $client_proto e o real_ip já estão definidos no projects.conf: a app recebe o
+# protocolo e o IP reais do visitante (use `app.set('trust proxy', 1)`).
 
 server {
     listen 80;
     server_name SUBDOMAIN.seudominio.com.br;
 
     location / {
-        proxy_pass         http://CONTAINER_NAME:3000;
+        set $upstream http://CONTAINER_NAME:3000;   # resolve em runtime: o nginx sobe mesmo com a app parada
+        proxy_pass         $upstream;
+        proxy_http_version 1.1;
         proxy_set_header   Host              $host;
         proxy_set_header   X-Real-IP         $remote_addr;
         proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
-        proxy_set_header   X-Forwarded-Proto $scheme;
+        proxy_set_header   X-Forwarded-Proto $client_proto;
+        proxy_set_header   Upgrade           $http_upgrade;
+        proxy_set_header   Connection        $connection_upgrade;
     }
 }
