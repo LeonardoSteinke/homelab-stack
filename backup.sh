@@ -56,6 +56,10 @@ mv "$TMP" "$DEST"
 trap - ERR
 log "OK: $DEST ($(du -sh "$DEST" | cut -f1))"
 
-log "Removendo backups com mais de $KEEP_DAYS dias"
-find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -name '20*' -mtime +"$KEEP_DAYS" -exec rm -rf {} +
+# Mantém os $KEEP_DAYS backups mais recentes (um por dia). Por contagem, não por
+# idade: o `-mtime +N` do find arredonda para dias inteiros e guardava N+2.
+log "Mantendo os $KEEP_DAYS backups mais recentes"
+find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -name '20??-??-??_*' -printf '%f\n' \
+  | sort -r | tail -n +"$((KEEP_DAYS + 1))" \
+  | while read -r old; do rm -rf -- "${BACKUP_DIR:?}/$old"; done
 find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -name '*.partial' -exec rm -rf {} +

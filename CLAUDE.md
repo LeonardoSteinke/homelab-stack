@@ -76,6 +76,8 @@ Intel VAAPI/QSV via `/dev/dri`, GIDs `44` (video) e `992` (render). **HEVC encod
 
 Pi-hole resolve `*.lab` → `100.64.0.10` (Tailscale) via `config/pihole/etc-dnsmasq.d/02-lab.conf`. nginx-proxy roteia por `Host` header para os containers. Para adicionar serviço: novo bloco `server` em `config/nginx-proxy/conf.d/default.conf` + `docker compose restart nginx-proxy`.
 
+Projetos públicos (`projects.conf`) usam `real_ip` (IP do visitante vindo do Cloudflare Tunnel) e `$client_proto`; apps Node usam `trust proxy 1`. Modelo de projeto novo em `projects/_template` (Node 24, sem root, `mem_limit`, `.dockerignore`).
+
 **Gotchas:** qBittorrent exige `Host qbittorrent:8080` (não `$host`) — senão 401/CSRF. Homarr precisa de `HOSTNAME=0.0.0.0` no compose.
 
 Sem Tailscale na LAN: usar IP direto (ex: `http://192.168.0.12:8096`).

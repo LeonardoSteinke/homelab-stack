@@ -1,19 +1,23 @@
 services:
   app:
-    image: # TODO: especificar imagem (ex: node:20-alpine) ou usar build: .
-    # build: .
-    container_name: ${PROJECT_NAME}
+    build: .
+    # ou uma imagem pronta: image: <imagem>:<versão fixada>
+    container_name: ${PROJECT_NAME:?defina PROJECT_NAME no .env}
     restart: unless-stopped
+    mem_limit: 384m          # máquina fraca: ajuste ao uso real (docker stats)
     expose:
-      - "${APP_PORT:-3000}"   # porta interna — nginx roteia pra cá
+      - "${APP_PORT:-3000}"  # porta interna — o nginx-proxy roteia pra cá
     env_file:
       - .env
-    # volumes:
-    #   - ./data:/app/data    # persistência opcional
+    environment:
+      NODE_ENV: production
+      PORT: ${APP_PORT:-3000}
+    volumes:
+      - ./data:/app/data     # persistência (entra no backup.sh via projects/*/data)
     networks:
       - proxy_net
 
 networks:
   proxy_net:
     external: true
-    name: media_server_media_net
+    name: ${PROXY_NETWORK:-media_server_media_net}
