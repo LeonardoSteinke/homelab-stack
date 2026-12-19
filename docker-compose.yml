@@ -94,27 +94,6 @@ services:
     restart: unless-stopped
     logging: *default-logging
 
-  # ─── MÚSICAS ─────────────────────────────────────────────────────────────────
-  lidarr:
-    image: lscr.io/linuxserver/lidarr:latest
-    container_name: lidarr
-    environment:
-      - PUID=${PUID}
-      - PGID=${PGID}
-      - TZ=${TZ}
-    volumes:
-      - ./config/lidarr:/config
-      - ./media/musicas:/music
-      - ./downloads:/downloads
-    ports:
-      - "0.0.0.0:8686:8686"
-    networks:
-      - media_net
-    depends_on:
-      - prowlarr
-    restart: unless-stopped
-    logging: *default-logging
-
   # ─── LEGENDAS AUTOMÁTICAS ────────────────────────────────────────────────────
   bazarr:
     image: lscr.io/linuxserver/bazarr:latest

@@ -9,7 +9,6 @@ Stack self-hosted de streaming, downloads automatizados, legendas e armazenament
 | Prowlarr | Gerenciador de indexadores | 9696 |
 | Radarr | Automação de filmes | 7878 |
 | Sonarr | Automação de séries | 8989 |
-| Lidarr | Automação de músicas | 8686 |
 | Bazarr | Legendas automáticas pt-BR | 6767 |
 | qBittorrent | Cliente de download | 8080 |
 | Jellyfin | Media server principal | 8096 |
@@ -160,7 +159,7 @@ Estes não têm como ser automatizados pois dependem de configuração via inter
 
 | # | Onde | O que fazer |
 |---|---|---|
-| 1 | Prowlarr `:9696` → Settings → Apps | Adicionar Radarr, Sonarr e Lidarr com as API Keys |
+| 1 | Prowlarr `:9696` → Settings → Apps | Adicionar Radarr e Sonarr com as API Keys |
 | 2 | Prowlarr `:9696` → Indexers | Adicionar indexadores (YTS, 1337x, etc.) e sincronizar |
 | 3 | qBittorrent `:8080` → Preferences → Web UI | Definir usuário e senha permanentes |
 | 4 | Jellyfin `:8096` → Settings → Playback → Transcoding | Ativar VA-API (hardware transcoding) |

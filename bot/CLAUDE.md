@@ -17,8 +17,7 @@ cd /home/usuario/workspace/Media_Server && docker compose <cmd>
 | qBittorrent | 8080 |
 | Bazarr | 6767 |
 | Prowlarr | 9696 |
-| Lidarr | 8686 |
-| Nextcloud | 8181 |
+| Immich | 2283 |
 | Pi-hole | 8053 |
 | Homarr | 7575 |
 | Portainer | 9000 |

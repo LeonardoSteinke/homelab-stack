@@ -41,7 +41,7 @@ rota muda.
 
 ```mermaid
 flowchart LR
-    U([👤 Você]) -->|adiciona título| ARR[Radarr / Sonarr / Lidarr]
+    U([👤 Você]) -->|adiciona título| ARR[Radarr / Sonarr]
     ARR -->|busca| PROW[Prowlarr<br/>indexadores]
     PROW -->|envia torrent| QB[qBittorrent]
     QB -->|download concluído| ARR
@@ -64,7 +64,6 @@ Acesso e administração por cima de tudo: **Tailscale** (VPN) + nomes **`.lab`*
 | **Prowlarr** | Gerenciador de indexadores | `prowlarr.lab` |
 | **Radarr** | Automação de filmes | `radarr.lab` |
 | **Sonarr** | Automação de séries | `sonarr.lab` |
-| **Lidarr** | Automação de músicas | `lidarr.lab` |
 | **Bazarr** | Legendas automáticas (pt-BR) | `bazarr.lab` |
 | **qBittorrent** | Cliente de torrent | `qbit.lab` |
 | **Jellyfin** | Media server (principal) | `jellyfin.lab` |

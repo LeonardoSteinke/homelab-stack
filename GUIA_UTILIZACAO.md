@@ -20,7 +20,6 @@ Tailscale, na LAN, use o IP direto com a porta.
 | **Prowlarr** | http://prowlarr.lab | http://192.168.0.10:9696 |
 | **Radarr** | http://radarr.lab | http://192.168.0.10:7878 |
 | **Sonarr** | http://sonarr.lab | http://192.168.0.10:8989 |
-| **Lidarr** | http://lidarr.lab | http://192.168.0.10:8686 |
 | **Bazarr** | http://bazarr.lab | http://192.168.0.10:6767 |
 | **qBittorrent** | http://qbit.lab | http://192.168.0.10:8080 |
 | **Pi-hole** | http://pihole.lab | http://192.168.0.10:8053/admin |
@@ -93,9 +92,9 @@ erro de conexão, confira que a URL de ping usa o nome do container (ex:
 
 **Link:** http://192.168.0.10:9696
 
-Ponto central que conecta os indexadores ao Radarr, Sonarr e Lidarr.
+Ponto central que conecta os indexadores ao Radarr e Sonarr.
 
-- **Settings → Apps** — adicionar Radarr, Sonarr e Lidarr com suas API Keys
+- **Settings → Apps** — adicionar Radarr e Sonarr com suas API Keys
 - **Indexers** — adicionar indexadores e sincronizar com os \*arrs
 - Settings → Apps → todos devem mostrar status verde
 
@@ -134,14 +133,6 @@ Ponto central que conecta os indexadores ao Radarr, Sonarr e Lidarr.
 3. Clique em **Add Series**
 
 **Conectar qBittorrent:** Host: `qbittorrent` | Porta: `8080` | Categoria: `sonarr`
-
----
-
-## Lidarr — Automação de músicas
-
-**Link:** http://192.168.0.10:8686
-
-Adicionar artista: **+ Add Artist** → pesquise → escolha Quality Profile e Root Folder (`/music`).
 
 ---
 
