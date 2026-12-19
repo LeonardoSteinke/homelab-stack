@@ -35,7 +35,7 @@ bash setup.sh                     # provisioning inicial
 ## .env — variáveis-chave
 
 `PUID`/`PGID`, `TZ=America/Sao_Paulo`, `LOCAL_IP`/`SERVER_IP` (IP LAN atual, mantido pelo timer), `TAILSCALE_IP=100.64.0.10`.
-Segredos: `PIHOLE_PASSWORD`, `CLOUDFLARE_TUNNEL_TOKEN`.
+Segredos: `PIHOLE_PASSWORD`, `CLOUDFLARE_TUNNEL_TOKEN`, `HOMARR_SECRET_KEY`.
 Bot: `TELEGRAM_TOKEN`, um `TELEGRAM_USER_ID`, `WHISPER_MODEL`.
 APIs opcionais: `JELLYFIN_API_KEY`, `BAZARR_API_KEY`.
 
@@ -78,7 +78,7 @@ Pi-hole resolve `*.lab` → `100.64.0.10` (Tailscale) via `config/pihole/etc-dns
 
 Projetos públicos (`projects.conf`) usam `real_ip` (IP do visitante vindo do Cloudflare Tunnel) e `$client_proto`; apps Node usam `trust proxy 1`. Modelo de projeto novo em `projects/_template` (Node 24, sem root, `mem_limit`, `.dockerignore`).
 
-**Gotchas:** qBittorrent exige `Host qbittorrent:8080` (não `$host`) — senão 401/CSRF. Homarr precisa de `HOSTNAME=0.0.0.0` no compose.
+**Gotchas:** qBittorrent exige `Host qbittorrent:8080` (não `$host`) — senão 401/CSRF. Homarr (v2, `homarr-labs`, dados em `config/homarr/appdata`) precisa de `HOSTNAME=0.0.0.0` no compose e de `HOMARR_SECRET_KEY` fixa no `.env`; sem navegador, conta admin via `docker exec homarr homarr recreate-admin -u <user>`.
 
 Sem Tailscale na LAN: usar IP direto (ex: `http://192.168.0.12:8096`).
 

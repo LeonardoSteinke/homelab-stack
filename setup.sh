@@ -114,6 +114,11 @@ if ! grep -q '^DOMAIN=' .env; then
   read -rp "  Domínio público (ex: seudominio.com.br): " DOMAIN_INPUT
   printf 'DOMAIN=%s\n' "$DOMAIN_INPUT" >> .env
 fi
+# Homarr v2: chave fixa que criptografa as credenciais das integrações.
+if ! grep -q '^HOMARR_SECRET_KEY=.\+' .env; then
+  sed -i '/^HOMARR_SECRET_KEY=/d' .env
+  printf 'HOMARR_SECRET_KEY=%s\n' "$(openssl rand -hex 32)" >> .env
+fi
 
 load_env
 log ".env carregado (SERVER_IP=${SERVER_IP}, DOMAIN=${DOMAIN})"
@@ -186,7 +191,7 @@ mkdir -p \
   config/{prowlarr,radarr,sonarr,lidarr,qbittorrent,jellyfin/cache} \
   config/{bazarr,nginx-proxy/{conf.d,ssl}} \
   config/{pihole/etc-pihole,pihole/etc-dnsmasq.d} \
-  config/homarr/{configs,icons,data} \
+  config/homarr/appdata \
   media/{filmes,series,musicas} \
   downloads
 
@@ -441,7 +446,7 @@ echo -e "  ${YELLOW}Passos manuais restantes:${NC}"
 echo "    1. Prowlarr  → Settings → Apps → adicionar Radarr, Sonarr e Lidarr"
 echo "    2. Prowlarr  → Indexers → adicionar indexadores"
 echo "    3. qBittorrent → Preferences → Web UI → definir usuário/senha"
-echo "    4. Homarr      → abrir http://${SERVER_IP}:7575 e adicionar os serviços no dashboard"
+echo "    4. Homarr      → docker exec homarr homarr recreate-admin -u <usuario> (senha sai no terminal), depois montar o board"
 echo "    5. Jellyfin  → Settings → Playback → Transcoding → ativar VA-API"
 if command -v tailscale &>/dev/null; then
   echo "    6. Tailscale → painel web → DNS split (domínio lab) p/ os nomes .lab"
