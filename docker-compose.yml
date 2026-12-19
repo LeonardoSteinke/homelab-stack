@@ -94,27 +94,6 @@ services:
     restart: unless-stopped
     logging: *default-logging
 
-  # ─── MÚSICAS ─────────────────────────────────────────────────────────────────
-  lidarr:
-    image: lscr.io/linuxserver/lidarr:latest
-    container_name: lidarr
-    environment:
-      - PUID=${PUID}
-      - PGID=${PGID}
-      - TZ=${TZ}
-    volumes:
-      - ./config/lidarr:/config
-      - ./media/musicas:/music
-      - ./downloads:/downloads
-    ports:
-      - "0.0.0.0:8686:8686"
-    networks:
-      - media_net
-    depends_on:
-      - prowlarr
-    restart: unless-stopped
-    logging: *default-logging
-
   # ─── LEGENDAS AUTOMÁTICAS ────────────────────────────────────────────────────
   bazarr:
     image: lscr.io/linuxserver/bazarr:latest
@@ -252,17 +231,19 @@ services:
 
   # ─── DASHBOARD VISUAL ────────────────────────────────────────────────────────
   homarr:
-    image: ghcr.io/ajnart/homarr:latest
+    # v2 (homarr-labs). Fixada na versão principal; a 0.x antiga (ajnart) ficou
+    # em config/homarr/{configs,data,icons} só como referência/rollback.
+    image: ghcr.io/homarr-labs/homarr:v2
     container_name: homarr
     environment:
       # Está em 2 redes Docker; sem isto o Next.js liga só num IP e o nginx-proxy
       # (que conecta pela outra rede) toma 502. 0.0.0.0 = escuta em todas.
       - HOSTNAME=0.0.0.0
+      # Criptografa credenciais das integrações. Não trocar depois de criada.
+      - SECRET_ENCRYPTION_KEY=${HOMARR_SECRET_KEY:?defina HOMARR_SECRET_KEY no .env}
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-      - ./config/homarr/configs:/app/data/configs
-      - ./config/homarr/icons:/app/public/icons
-      - ./config/homarr/data:/data
+      - ./config/homarr/appdata:/appdata
+    mem_limit: 768m
     ports:
       - "0.0.0.0:7575:7575"
     networks:

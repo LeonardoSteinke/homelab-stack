@@ -48,7 +48,6 @@ scrape_configs:
           - http://radarr:7878
           - http://sonarr:8989
           - http://prowlarr:9696
-          - http://lidarr:8686
           - http://bazarr:6767
           - http://qbittorrent:8080
           - http://timetracker:3000

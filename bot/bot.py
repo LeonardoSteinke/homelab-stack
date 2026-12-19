@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Assistente privado do homelab via Telegram: Codex somente leitura e Whisper."""
-import asyncio, json, logging, os, re, subprocess, tempfile, time, xml.etree.ElementTree as ET
+import asyncio, ctypes, gc, json, logging, os, re, subprocess, tempfile, time, xml.etree.ElementTree as ET
 from telegram import Update, BotCommand, BotCommandScopeChat
 from telegram.constants import ChatAction
 from telegram.error import NetworkError, TimedOut
 from telegram.ext import (
-    Application, CommandHandler, ContextTypes, MessageHandler, filters,
+    Application, ApplicationHandlerStop, CommandHandler, ContextTypes, MessageHandler,
+    TypeHandler, filters,
 )
 import httpx
-from faster_whisper import WhisperModel
 
 logging.basicConfig(
     format="%(asctime)s %(levelname)s %(message)s",
@@ -59,6 +59,29 @@ def is_master(uid: int) -> bool:
     return MASTER_ID is not None and uid == MASTER_ID
 
 
+def is_master_chat(update: Update) -> bool:
+    """Só o administrador, e só no chat privado com o bot (nada de grupos ou canais)."""
+    user, chat = update.effective_user, update.effective_chat
+    return (
+        user is not None and chat is not None and is_master(user.id)
+        and chat.type == "private" and chat.id == MASTER_ID
+        and update.effective_message is not None
+    )
+
+
+_blocked_log: dict[int, float] = {}
+
+
+def _log_blocked(update: Update) -> None:
+    """Registra tentativas de terceiros no máximo uma vez por hora por ID."""
+    uid = update.effective_user.id if update.effective_user else 0
+    now = time.monotonic()
+    if now - _blocked_log.get(uid, -3600.0) >= 3600:
+        _blocked_log[uid] = now
+        chat = update.effective_chat
+        logger.warning("Ignorado: user_id=%s chat=%s", uid, chat.type if chat else None)
+
+
 CODEX_MODEL = "gpt-6-luna"
 CODEX_TIMEOUT = int(os.environ.get("CODEX_TIMEOUT", "180"))
 CODEX_COOLDOWN_SECONDS = 15
@@ -96,7 +119,6 @@ SERVICES_LIST = [
     ("qBittorrent", 8080, "qbit.lab"),
     ("Bazarr",      6767, "bazarr.lab"),
     ("Prowlarr",    9696, "prowlarr.lab"),
-    ("Lidarr",      8686, "lidarr.lab"),
     ("Immich",      2283, "immich.lab"),
     ("Pi-hole",     8053, "pihole.lab"),
     ("Homarr",      7575, "home.lab"),
@@ -120,8 +142,14 @@ PROJECTS: dict[str, dict] = {
     },
 }
 
+# Whisper sob demanda: carrega no primeiro áudio (~2 s em CPU) e descarrega após
+# WHISPER_IDLE_S sem uso, devolvendo ~440 MB ao sistema.
 WHISPER_MODEL   = None
-WHISPER_DEVICE  = "carregando"   # preenchido por load_whisper (ex: "GPU int8" / "CPU")
+WHISPER_DEVICE  = "não carregado"   # preenchido por load_whisper (ex: "GPU int8" / "CPU int8")
+WHISPER_IDLE_S  = 10 * 60
+_whisper_lock   = asyncio.Lock()
+_whisper_last_use = 0.0
+_whisper_unload_task: asyncio.Task | None = None
 _START_TS       = time.time()    # pra calcular uptime no /info
 
 EMOJI_CODEX = "🧭"
@@ -149,23 +177,73 @@ MARVIN_IDENTITY = (
 )
 # ─── Whisper (transcrição de voz) ────────────────────────────────────────────
 
-def transcribe_sync(path: str) -> str:
-    segments, _ = WHISPER_MODEL.transcribe(path, language="pt")
+def transcribe_sync(model, path: str) -> str:
+    segments, _ = model.transcribe(path, language="pt")
     return " ".join(s.text for s in segments).strip()
+
+
+async def transcribe(path: str) -> str:
+    """Carrega o modelo se preciso, transcreve e agenda o descarregamento por ociosidade."""
+    global WHISPER_MODEL, _whisper_last_use
+    async with _whisper_lock:
+        if WHISPER_MODEL is None:
+            logger.info("Carregando Whisper (%s) sob demanda...", WHISPER_SIZE)
+            WHISPER_MODEL = await asyncio.to_thread(load_whisper, WHISPER_SIZE)
+        try:
+            return await asyncio.to_thread(transcribe_sync, WHISPER_MODEL, path)
+        finally:
+            _whisper_last_use = time.monotonic()
+            _schedule_whisper_unload()
+
+
+def _schedule_whisper_unload():
+    global _whisper_unload_task
+    if _whisper_unload_task is None or _whisper_unload_task.done():
+        _whisper_unload_task = asyncio.create_task(_whisper_idle_unloader())
+
+
+def _release_memory():
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)   # devolve ao SO o heap liberado pelo modelo
+    except (OSError, AttributeError):
+        pass
+
+
+async def _whisper_idle_unloader():
+    global WHISPER_MODEL, WHISPER_DEVICE
+    while True:
+        wait = _whisper_last_use + WHISPER_IDLE_S - time.monotonic()
+        if wait > 0:
+            await asyncio.sleep(wait)
+            continue
+        async with _whisper_lock:
+            if time.monotonic() - _whisper_last_use < WHISPER_IDLE_S:
+                continue
+            WHISPER_MODEL = None
+            WHISPER_DEVICE = "não carregado"
+            await asyncio.to_thread(_release_memory)
+        logger.info("Whisper descarregado após %d min sem uso", WHISPER_IDLE_S // 60)
+        return
 
 
 # ─── Helpers ─────────────────────────────────────────────────────────────────
 
 def auth(func):
-    """Permite somente o único administrador configurado."""
+    """Defesa em profundidade: o filtro global já descarta terceiros sem resposta."""
     async def wrapper(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-        uid = update.effective_user.id
-        if not is_master(uid):
-            await update.message.reply_text("⛔ Acesso restrito ao administrador.")
-            logger.warning("Acesso bloqueado: user_id=%s", uid)
+        if not is_master_chat(update):
+            _log_blocked(update)
             return
         return await func(update, ctx)
     return wrapper
+
+
+async def gate(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Primeiro handler de tudo: quem não é o administrador é ignorado em silêncio."""
+    if not is_master_chat(update):
+        _log_blocked(update)
+        raise ApplicationHandlerStop
 
 
 def master_only(func):
@@ -446,22 +524,56 @@ async def cmd_help(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         "/links — endereços\n/projects — controle dos projetos\n"
         "/scan — sincronização de mídia\n/legendas — busca no Bazarr\n"
         "/rede — qualidade da rede\n/info — estado do bot\n"
+        "/desktop `on|off|status` — interface gráfica do servidor\n"
         "/reboot — reinicia o bot\n/ajuda — exemplos de mensagens",
         parse_mode="Markdown",
     )
 
 
-# Sem @auth: retorna somente o ID do próprio solicitante, sem liberar acesso.
+@master_only
 async def cmd_id(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     u = update.effective_user
     uname = f"@{u.username}" if u.username else "(sem @username)"
-    status = "✅ administrador autorizado" if is_master(u.id) else "⛔ sem acesso"
-    await update.message.reply_text(
-        f"🆔 Seu ID: `{u.id}`\n"
-        f"Usuário: {uname}\n"
-        f"Status: {status}",
-        parse_mode="Markdown",
+    await update.message.reply_text(f"🆔 Seu ID: `{u.id}`\nUsuário: {uname}", parse_mode="Markdown")
+
+
+DESKTOP_UNIT = "gdm"
+
+
+async def _desktop_state() -> str:
+    r = await asyncio.to_thread(
+        subprocess.run, ["systemctl", "is-active", DESKTOP_UNIT],
+        capture_output=True, text=True, timeout=10,
     )
+    return r.stdout.strip() or "desconhecido"
+
+
+@master_only
+async def cmd_desktop(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Liga/desliga a interface gráfica (GDM). Sudo liberado só para start/stop gdm."""
+    action = (ctx.args[0].lower() if ctx.args else "status")
+    if action not in ("on", "off", "status"):
+        await update.message.reply_text("Uso: /desktop `on|off|status`", parse_mode="Markdown")
+        return
+    if action != "status":
+        verb = "start" if action == "on" else "stop"
+        await update.message.chat.send_action(ChatAction.TYPING)
+        try:
+            r = await asyncio.to_thread(
+                subprocess.run, ["sudo", "-n", "/usr/bin/systemctl", verb, DESKTOP_UNIT],
+                capture_output=True, text=True, timeout=60,
+            )
+        except subprocess.TimeoutExpired:
+            await update.message.reply_text("⚠️ O systemctl não respondeu em 60 s.")
+            return
+        if r.returncode != 0:
+            err = (r.stderr or r.stdout).strip()[:500]
+            await update.message.reply_text(f"⚠️ Falha ao executar `{verb}`:\n`{err}`", parse_mode="Markdown")
+            return
+    state = await _desktop_state()
+    label = {"active": "🖥️ ligada", "inactive": "💤 desligada", "activating": "⏳ ligando",
+             "deactivating": "⏳ desligando"}.get(state, state)
+    await update.message.reply_text(f"Interface gráfica: {label}")
 
 
 @master_only
@@ -844,7 +956,7 @@ async def handle_voice(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
     try:
         await tg_file.download_to_drive(tmp_path)
-        text = await asyncio.to_thread(transcribe_sync, tmp_path)
+        text = await transcribe(tmp_path)
     except Exception as e:
         logger.error(f"Whisper error: {e}")
         await update.message.reply_text(f"⚠️ Erro na transcrição: {e}")
@@ -862,7 +974,7 @@ async def handle_voice(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 # ─── Main ────────────────────────────────────────────────────────────────────
 
-def load_whisper(size: str) -> WhisperModel:
+def load_whisper(size: str):
     """Tenta GPU (CUDA); cai para CPU se driver/libs indisponíveis.
 
     Em GPUs Pascal (ex.: GTX 1050 Ti, CC 6.1) float16/int8_float16 não têm
@@ -870,6 +982,8 @@ def load_whisper(size: str) -> WhisperModel:
     Tentamos do mais rápido/moderno ao mais compatível antes de cair pra CPU.
     """
     global WHISPER_DEVICE
+    from faster_whisper import WhisperModel   # import pesado (~45 MB): só quando houver áudio
+
     # Evita travar todo o polling do Telegram tentando inicializar CUDA quando
     # o driver NVIDIA está quebrado/incompatível. nvidia-smi valida NVML e retorna
     # rapidamente; se falhar, carregamos o modelo diretamente na CPU.
@@ -904,28 +1018,25 @@ def load_whisper(size: str) -> WhisperModel:
 
 
 async def on_startup(app: Application):
-    global WHISPER_MODEL
-    public_cmds = [BotCommand("id", "mostra seu ID"), BotCommand("help", "ajuda")]
     admin_cmds = [
         BotCommand("status", "status dos containers"), BotCommand("ip", "IP local do servidor"),
         BotCommand("logs", "logs de um serviço"),
         BotCommand("restart", "reinicia um serviço"), BotCommand("banco", "controla PostgreSQL"),
         BotCommand("links", "endereços dos serviços"), BotCommand("projects", "controle dos projetos"),
         BotCommand("scan", "rescan e sync de mídia"), BotCommand("legendas", "busca no Bazarr"),
-        BotCommand("rede", "mede qualidade de rede"), BotCommand("info", "detalhes do bot"),
+        BotCommand("rede", "mede qualidade de rede"), BotCommand("desktop", "interface gráfica on/off"), BotCommand("info", "detalhes do bot"),
         BotCommand("selftest", "suíte interna"), BotCommand("reboot", "reinicia o bot"),
         BotCommand("id", "mostra seu ID"), BotCommand("help", "comandos disponíveis"),
         BotCommand("ajuda", "exemplos"),
     ]
     try:
-        await app.bot.set_my_commands(public_cmds)
+        await app.bot.delete_my_commands()   # sem menu para quem não é o administrador
         if MASTER_ID is not None:
             await app.bot.set_my_commands(admin_cmds, scope=BotCommandScopeChat(chat_id=MASTER_ID))
     except Exception as e:
         logger.warning("Falha ao registrar comandos: %s", e)
-    logger.info("Carregando Whisper (%s)...", WHISPER_SIZE)
-    WHISPER_MODEL = await asyncio.to_thread(load_whisper, WHISPER_SIZE)
-    logger.info("Bot pronto")
+    logger.info("Bot pronto | Whisper %s sob demanda (descarrega após %d min)",
+                WHISPER_SIZE, WHISPER_IDLE_S // 60)
 
 
 async def on_error(update: object, ctx: ContextTypes.DEFAULT_TYPE):
@@ -940,6 +1051,7 @@ async def on_error(update: object, ctx: ContextTypes.DEFAULT_TYPE):
 def main():
     app = Application.builder().token(TELEGRAM_TOKEN).post_init(on_startup).build()
     app.add_error_handler(on_error)
+    app.add_handler(TypeHandler(Update, gate), group=-1)
 
     app.add_handler(CommandHandler("start",    cmd_start))
     app.add_handler(CommandHandler("status",   cmd_status))
@@ -955,14 +1067,18 @@ def main():
     app.add_handler(CommandHandler("selftest", cmd_selftest))
     app.add_handler(CommandHandler("reboot",  cmd_reboot))
     app.add_handler(CommandHandler("rede",    cmd_rede))
+    app.add_handler(CommandHandler("desktop", cmd_desktop))
     app.add_handler(CommandHandler("help",    cmd_help))
     app.add_handler(CommandHandler("ajuda",   cmd_ajuda))
     app.add_handler(CommandHandler("id",      cmd_id))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
     app.add_handler(MessageHandler(filters.VOICE | filters.AUDIO, handle_voice))
 
+    if MASTER_ID is None:
+        logger.error("Sem TELEGRAM_USER_ID válido: o bot vai ignorar todas as mensagens")
     logger.info("Bot iniciado | Codex %s | acesso restrito ao administrador", CODEX_MODEL)
-    app.run_polling(allowed_updates=Update.ALL_TYPES)
+    # Só mensagens novas: edições, callbacks, grupos/canais e afins nem chegam ao bot.
+    app.run_polling(allowed_updates=[Update.MESSAGE], drop_pending_updates=True)
 
 
 if __name__ == "__main__":
