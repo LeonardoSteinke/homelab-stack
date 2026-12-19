@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Testes unitários da autorização de um único administrador."""
+"""Testes do bot: acesso exclusivo do administrador, /desktop e Whisper sob demanda."""
 import os
 import sys
 import unittest
@@ -23,6 +23,144 @@ class TestSingleAdminAuthorization(unittest.TestCase):
         for value in ("", "abc", "0", "-123"):
             with self.subTest(value=value):
                 self.assertIsNone(bot._parse_user_id(value))
+
+
+def _update(uid, chat_id=None, chat_type="private", has_message=True):
+    from types import SimpleNamespace as NS
+    from unittest.mock import AsyncMock
+    msg = NS(reply_text=AsyncMock(), chat=NS(send_action=AsyncMock())) if has_message else None
+    return NS(
+        effective_user=NS(id=uid, username="x") if uid is not None else None,
+        effective_chat=NS(id=uid if chat_id is None else chat_id, type=chat_type),
+        effective_message=msg, message=msg,
+    )
+
+
+class TestOnlyMasterCanTalk(unittest.IsolatedAsyncioTestCase):
+    MASTER = 99999
+
+    def test_master_private_chat_is_allowed(self):
+        self.assertTrue(bot.is_master_chat(_update(self.MASTER)))
+
+    def test_rejects_strangers_groups_and_non_messages(self):
+        cases = {
+            "estranho": _update(12345),
+            "master em grupo": _update(self.MASTER, chat_id=-100123, chat_type="supergroup"),
+            "master em canal": _update(self.MASTER, chat_id=-100555, chat_type="channel"),
+            "sem usuário": _update(None),
+            "sem mensagem": _update(self.MASTER, has_message=False),
+        }
+        for name, upd in cases.items():
+            with self.subTest(name):
+                self.assertFalse(bot.is_master_chat(upd))
+
+    async def test_gate_stops_strangers_silently(self):
+        upd = _update(12345)
+        with self.assertRaises(bot.ApplicationHandlerStop):
+            await bot.gate(upd, None)
+        upd.message.reply_text.assert_not_awaited()
+
+    async def test_gate_lets_master_through(self):
+        self.assertIsNone(await bot.gate(_update(self.MASTER), None))
+
+    async def test_commands_ignore_strangers_without_reply(self):
+        from types import SimpleNamespace as NS
+        for cmd in (bot.cmd_id, bot.cmd_help, bot.cmd_start, bot.cmd_desktop):
+            upd = _update(12345)
+            with self.subTest(cmd.__name__ if hasattr(cmd, "__name__") else cmd):
+                await cmd(upd, NS(args=["on"]))
+                upd.message.reply_text.assert_not_awaited()
+
+
+class TestDesktopCommand(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        from unittest.mock import patch
+        self.calls = []
+
+        def fake_run(cmd, **kw):
+            from types import SimpleNamespace as NS
+            self.calls.append(cmd)
+            if cmd[:2] == ["systemctl", "is-active"]:
+                return NS(returncode=0, stdout="active\n", stderr="")
+            return NS(returncode=0, stdout="", stderr="")
+
+        self.patcher = patch.object(bot.subprocess, "run", side_effect=fake_run)
+        self.patcher.start()
+
+    async def asyncTearDown(self):
+        self.patcher.stop()
+
+    async def test_on_uses_only_the_allowed_sudo_command(self):
+        from types import SimpleNamespace as NS
+        upd = _update(99999)
+        await bot.cmd_desktop(upd, NS(args=["on"]))
+        self.assertIn(["sudo", "-n", "/usr/bin/systemctl", "start", "gdm"], self.calls)
+        self.assertIn("ligada", upd.message.reply_text.await_args.args[0])
+
+    async def test_off_and_invalid_action(self):
+        from types import SimpleNamespace as NS
+        await bot.cmd_desktop(_update(99999), NS(args=["off"]))
+        self.assertIn(["sudo", "-n", "/usr/bin/systemctl", "stop", "gdm"], self.calls)
+        self.calls.clear()
+        upd = _update(99999)
+        await bot.cmd_desktop(upd, NS(args=["rm -rf /"]))
+        self.assertEqual(self.calls, [])
+        self.assertIn("Uso", upd.message.reply_text.await_args.args[0])
+
+
+class _FakeSegment:
+    def __init__(self, text):
+        self.text = text
+
+
+class _FakeModel:
+    def transcribe(self, path, language):
+        return [_FakeSegment(" olá"), _FakeSegment("mundo ")], None
+
+
+class TestWhisperOnDemand(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.loads = 0
+        self._orig = (bot.load_whisper, bot.WHISPER_IDLE_S)
+
+        def fake_load(size):
+            self.loads += 1
+            bot.WHISPER_DEVICE = "CPU int8"
+            return _FakeModel()
+
+        bot.load_whisper = fake_load
+        bot.WHISPER_IDLE_S = 0.2
+        bot.WHISPER_MODEL = None
+        bot._whisper_lock = bot.asyncio.Lock()
+        bot._whisper_unload_task = None
+
+    async def asyncTearDown(self):
+        if bot._whisper_unload_task:
+            bot._whisper_unload_task.cancel()
+        bot.load_whisper, bot.WHISPER_IDLE_S = self._orig
+        bot.WHISPER_MODEL = None
+
+    async def test_not_loaded_until_first_audio(self):
+        self.assertIsNone(bot.WHISPER_MODEL)
+        self.assertEqual(self.loads, 0)
+
+    async def test_loads_once_reuses_and_unloads_when_idle(self):
+        self.assertEqual(await bot.transcribe("a.ogg"), "olá mundo")
+        self.assertEqual(await bot.transcribe("b.ogg"), "olá mundo")
+        self.assertEqual(self.loads, 1)
+        self.assertIsNotNone(bot.WHISPER_MODEL)
+        await bot.asyncio.sleep(0.4)
+        self.assertIsNone(bot.WHISPER_MODEL)
+        self.assertEqual(bot.WHISPER_DEVICE, "não carregado")
+        await bot.transcribe("c.ogg")
+        self.assertEqual(self.loads, 2)
+
+    async def test_use_postpones_unload(self):
+        await bot.transcribe("a.ogg")
+        await bot.asyncio.sleep(0.12)
+        await bot.transcribe("b.ogg")
+        await bot.asyncio.sleep(0.12)
+        self.assertIsNotNone(bot.WHISPER_MODEL)
 
 
 if __name__ == "__main__":

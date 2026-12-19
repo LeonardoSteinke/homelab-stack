@@ -15,9 +15,10 @@ systemctl --user status telegram-bot
 ## Acesso e limites
 
 `TELEGRAM_USER_ID` aceita exatamente um ID Telegram numérico positivo. Valor vazio,
-inválido ou com múltiplos IDs fecha o acesso. Pessoas não autorizadas só podem
-consultar o próprio ID por `/id`; não recebem respostas do modelo nem comandos de
-administração.
+inválido ou com múltiplos IDs fecha o acesso. Um filtro global (`gate`) descarta em
+silêncio tudo que não vier do administrador no chat privado com o bot: terceiros, grupos
+e canais não recebem resposta nem menu de comandos (só um aviso no log, uma vez por
+hora por ID). O bot recebe apenas mensagens novas (`allowed_updates=[message]`).
 
 As mensagens passam pelo Codex CLI com modelo `gpt-6-luna`, sessão efêmera,
 sandbox `read-only`, raciocínio baixo, timeout padrão de 180 segundos e intervalo
@@ -27,8 +28,12 @@ somente como comandos predefinidos, protegidos pelo ID autorizado.
 ## Comandos
 
 `/status`, `/ip` (IP local do servidor), `/logs <serviço>`, `/restart <serviço>`, `/banco [on|off|status]`,
-`/links`, `/projects`, `/scan`, `/legendas`, `/rede`, `/info`, `/reboot`, `/id`,
-`/help` e `/ajuda`.
+`/links`, `/projects`, `/scan`, `/legendas`, `/rede`, `/info`, `/desktop [on|off|status]`,
+`/reboot`, `/id`, `/help` e `/ajuda`.
+
+`/desktop` liga/desliga a interface gráfica (GDM) do servidor, que inicia em modo texto
+(`multi-user.target`). Usa `sudo -n`, liberado por `/etc/sudoers.d/marvin-desktop`
+apenas para `systemctl start gdm` e `systemctl stop gdm`.
 
 ## Configuração
 

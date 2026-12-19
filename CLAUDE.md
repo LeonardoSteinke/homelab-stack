@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Docker Compose media server stack. 12 containers na stack principal (`media_net`); observabilidade (`--profile observability`), `postgres_lab` (`manual`) e `cloudflared` (`cloudflare`) são profiles opcionais. Projetos em `projects/` (kazari, mockingbird, timetracker, immich) têm compose próprio. Bot Telegram (Marvin), Tailscale e `cloudflared` (systemd do sistema) rodam no **host**.
+Docker Compose media server stack. 11 containers na stack principal (`media_net`); observabilidade (`--profile observability`), `postgres_lab` (`manual`) e `cloudflared` (`cloudflare`) são profiles opcionais. Projetos em `projects/` (kazari, mockingbird, timetracker, immich) têm compose próprio. Bot Telegram (Marvin), Tailscale e `cloudflared` (systemd do sistema) rodam no **host**.
 
 ## Comandos rápidos
 
@@ -22,7 +22,6 @@ bash setup.sh                     # provisioning inicial
 | Prowlarr | 9696 | prowlarr.lab |
 | Radarr | 7878 | radarr.lab |
 | Sonarr | 8989 | sonarr.lab |
-| Lidarr | 8686 | lidarr.lab |
 | Bazarr | 6767 | bazarr.lab |
 | qBittorrent | 8080 | qbit.lab |
 | Jellyfin | 8096 | jellyfin.lab |
@@ -102,9 +101,13 @@ systemctl --user status telegram-bot
 
 ### Acesso e modelo
 
-O bot aceita exatamente um `TELEGRAM_USER_ID`; configuração vazia, inválida ou múltipla fecha o acesso. Usuários não autorizados só podem consultar o próprio `/id`.
+O bot aceita exatamente um `TELEGRAM_USER_ID`; configuração vazia, inválida ou múltipla fecha o acesso. Um filtro global (`gate`, grupo -1) ignora em silêncio qualquer outro usuário, grupo ou canal — sem resposta e sem menu de comandos; só o chat privado do administrador é atendido.
 
 Mensagens usam Codex GPT-6 Luna em sessão efêmera, sandbox somente leitura, raciocínio baixo, timeout de três minutos e intervalo de 15 segundos. Comandos administrativos predefinidos exigem o ID autorizado.
+
+Whisper (`WHISPER_MODEL`, padrão `small`, CPU int8) é carregado **sob demanda** no primeiro áudio (~2 s) e descarregado após 10 min sem uso (`WHISPER_IDLE_S`), com `malloc_trim` para devolver a memória: bot ocioso ~40 MB, transcrevendo ~650 MB.
+
+`/desktop on|off|status` liga/desliga a interface gráfica (GDM). O host inicia em modo texto (`multi-user.target`, economiza ~600–900 MB); `/etc/sudoers.d/marvin-desktop` libera sem senha só `systemctl start|stop gdm`. Pelo teclado local: login no tty1 e `sudo systemctl start gdm`.
 
 ### Config `.env` vs unit systemd
 
