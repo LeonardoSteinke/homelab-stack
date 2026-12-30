@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 200" role="img" aria-label="HomeLab: filmes, séries, fotos e livros na sua casa">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 200" role="img" aria-label="HomeLab: o seu próprio servidor, em casa">
   <rect width="760" height="200" rx="18" fill="#23402f"/>
   <g transform="translate(48 42)">
     <path d="M62 0L4 44v70h116V44z" fill="#f4ead5"/>
@@ -7,5 +7,5 @@
     <g stroke="#f4ead5" stroke-width="3" stroke-linecap="round" opacity=".6"><path d="M52 56h38M52 78h38M52 100h38"/></g><path d="M56 16l16 10-16 10z" fill="#d9603b"/>
   </g>
   <text x="216" y="104" font-family="Georgia,'Times New Roman',serif" font-size="66" font-weight="700" fill="#f4ead5">HomeLab</text>
-  <text x="219" y="142" font-family="Helvetica,Arial,sans-serif" font-size="22" fill="#c6d8cb">filmes, séries, fotos e livros na sua casa</text>
+  <text x="219" y="142" font-family="Helvetica,Arial,sans-serif" font-size="22" fill="#c6d8cb">o seu próprio servidor, em casa</text>
 </svg>

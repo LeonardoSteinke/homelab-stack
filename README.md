@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/logo.svg" alt="HomeLab: filmes, séries, fotos e livros na sua casa" width="640"></p>
+<p align="center"><img src="assets/logo.svg" alt="HomeLab: o seu próprio servidor em casa" width="640"></p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/docker-compose-1f3a3d" alt="Docker Compose">
@@ -7,30 +7,33 @@
   <a href="https://buymeacoffee.com/leonardosteinke"><img src="https://img.shields.io/badge/apoiar-um%20caf%C3%A9-ffdd00?logo=buymeacoffee&logoColor=black" alt="Apoiar com um café"></a>
 </p>
 
-Sabe quando você quer ver um filme e ele não está em nenhum dos serviços que você paga? Aqui você diz o nome e o resto acontece sozinho: o servidor procura, baixa, organiza, busca a legenda em português e põe na TV. Em casa ou fora, sem abrir portas no roteador.
+Filmes num serviço, fotos em outro, livros em outro, e uma mensalidade para cada um. O HomeLab junta isso num computador seu, que pode ser aquele parado na gaveta: ele guarda, organiza, bloqueia anúncios, publica os seus projetos na internet e conversa com você pelo Telegram.
 
-*Self-hosted media stack with Docker Compose: Jellyfin, the *arr apps, Pi-hole, monitoring and a Telegram assistant. Docs are in Portuguese.*
+*Self-hosted home server with Docker Compose: media, photos, books, ad blocking, monitoring, your own apps and a Telegram assistant. Docs are in Portuguese.*
 
 ## Antes e depois
 
 | Acontece | Com o HomeLab |
 |---|---|
-| Baixar, renomear e mover cada episódio. | Adicione a série uma vez; os próximos chegam sozinhos. |
-| Caçar a legenda certa. | O Bazarr baixa em português do Brasil. |
-| `192.168.x.x:7878` | `radarr.lab` |
-| Ver algo de casa durante a viagem. | O Tailscale liga você à rede, sem abrir portas. |
+| Baixar, renomear e legendar cada episódio. | Adicione a série uma vez; os próximos chegam prontos. |
+| Fotos presas na nuvem paga. | O celular copia para a sua casa, pelo Immich. |
+| Livro com formatação quebrada no Kindle. | Mande ao bot: ele revisa e envia. |
+| Anúncio em todo aparelho da casa. | O Pi-hole bloqueia para a rede inteira. |
+| Pagar hospedagem para um projeto pequeno. | Ele roda aqui, com domínio e HTTPS. |
+| `192.168.x.x:7878` | `radarr.lab`, em casa ou fora, pelo Tailscale. |
 | O servidor caiu e ninguém viu. | O alerta chega no Telegram. |
 
 ## O que ele faz
 
-- **Mídia completa:** da busca à TV, com Prowlarr, Radarr, Sonarr, qBittorrent, Bazarr e Jellyfin.
-- **Qualidade sob controle:** só 720p e 1080p, sem gravação de cinema, com limite de tamanho.
-- **Endereços fáceis:** cada serviço tem um nome `.lab`, e o Pi-hole ainda bloqueia anúncios.
-- **Marvin:** um assistente no Telegram que administra o servidor, responde e transcreve áudio.
-- **Livros:** revisa e envia ao Kindle. A versão para usar sozinha é o [Librimend](https://github.com/LeonardoSteinke/librimend).
-- **Cuida de si:** backup diário, métricas, registros e alertas.
+- **🎬 Filmes e séries:** da busca à TV, com legenda em português e limite de qualidade e tamanho.
+- **📷 Fotos:** cópia automática do celular, com álbuns e busca, pelo [Immich](https://immich.app).
+- **📚 Livros:** biblioteca própria, revisão automática e envio ao Kindle. A versão para usar sozinha é o [Librimend](https://github.com/LeonardoSteinke/librimend).
+- **🚀 Seus aplicativos:** um modelo pronto para pôr no ar os seus projetos. O [TimeTracker](https://github.com/LeonardoSteinke/timetracker) e o [Kazari](https://github.com/LeonardoSteinke/Kazari) rodam assim.
+- **🌐 Rede:** nomes `.lab`, bloqueio de anúncios e acesso de fora sem abrir portas no roteador.
+- **🤖 Marvin:** um assistente no Telegram que administra o servidor, responde e transcreve áudio.
+- **🩺 Cuidados:** backup diário, métricas, registros e alertas.
 
-### O caminho de um filme
+### Um exemplo: o caminho de um filme
 
 ```mermaid
 flowchart LR
@@ -46,16 +49,18 @@ flowchart LR
 
 | | Serviços | Precisa? |
 |---|---|---|
-| 🎬 **Mídia** | Jellyfin, qBittorrent, Prowlarr, Radarr, Sonarr e Bazarr | é o essencial |
+| 🎬 **Filmes e séries** | Jellyfin, qBittorrent, Prowlarr, Radarr, Sonarr e Bazarr | vem sempre |
 | 🔗 **Endereços `.lab`** | Pi-hole e nginx | recomendado |
 | 🧭 **Painéis** | Homarr e Portainer | opcional |
 | 🧩 **Indexadores protegidos** | FlareSolverr | opcional |
 | 🔐 **Acesso de fora** | Tailscale ou Cloudflare Tunnel | opcional |
 | 📈 **Monitoramento** | Grafana, Prometheus, Loki e alertas ([guia](observability/README.md)) | opcional |
 | 🤖 **Marvin** | bot do Telegram, roda fora do Docker ([guia](bot/README.md)) | opcional |
-| 📚 **Livros** | Calibre-Web e revisão automática ([guia](livros/README.md)) | opcional |
+| 📷 **Fotos** | Immich ([guia oficial](https://docs.immich.app)) | à parte |
+| 📚 **Livros** | Calibre-Web e revisão automática ([guia](livros/README.md)) | à parte |
+| 🚀 **Seus aplicativos** | qualquer um com Docker ([guia](projects/README.md)) | à parte |
 
-Para fotos, uso o [Immich](https://immich.app), instalado à parte pelo guia oficial.
+"À parte" quer dizer que o instalador ainda não cuida deles: cada um tem o seu guia.
 
 ### Instalar
 
@@ -66,7 +71,7 @@ git clone https://github.com/LeonardoSteinke/homelab-stack.git && cd homelab-sta
 bash setup.sh
 ```
 
-Você marca o que quer da lista acima, e o instalador faz o resto: cria as senhas, sobe os serviços e **liga um ao outro**, com legendas em português e as regras de qualidade prontas. No fim, falta criar a conta do Jellyfin e escolher os indexadores. O passo a passo está em [docs/INSTALACAO.md](docs/INSTALACAO.md).
+Você marca os opcionais da lista acima, e o instalador faz o resto: cria as senhas, sobe os serviços e **liga um ao outro**, com legendas em português e as regras de qualidade prontas. No fim, falta criar a conta do Jellyfin e escolher os indexadores. O passo a passo está em [docs/INSTALACAO.md](docs/INSTALACAO.md).
 
 ## Documentação
 
@@ -90,7 +95,7 @@ Achou um erro? Abra uma issue com o serviço, o que esperava e o trecho do log, 
 
 ## Apoiar
 
-O HomeLab é gratuito. Se ele rendeu uma boa sessão de cinema, um café ajuda a mantê-lo:
+O HomeLab é gratuito. Se ele aposentou uma mensalidade sua, um café ajuda a mantê-lo:
 
 <a href="https://buymeacoffee.com/leonardosteinke"><img src="https://img.shields.io/badge/Me%20pague%20um%20caf%C3%A9-ffdd00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Me pague um café"></a>
 
