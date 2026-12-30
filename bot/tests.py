@@ -65,7 +65,8 @@ class TestOnlyMasterCanTalk(unittest.IsolatedAsyncioTestCase):
 
     async def test_commands_ignore_strangers_without_reply(self):
         from types import SimpleNamespace as NS
-        for cmd in (bot.cmd_id, bot.cmd_help, bot.cmd_start, bot.cmd_desktop):
+        for cmd in (bot.cmd_id, bot.cmd_help, bot.cmd_start, bot.cmd_desktop,
+                    bot.cmd_livros, bot.handle_livro, bot.on_kindle_button):
             upd = _update(12345)
             with self.subTest(cmd.__name__ if hasattr(cmd, "__name__") else cmd):
                 await cmd(upd, NS(args=["on"]))
@@ -106,6 +107,56 @@ class TestDesktopCommand(unittest.IsolatedAsyncioTestCase):
         await bot.cmd_desktop(upd, NS(args=["rm -rf /"]))
         self.assertEqual(self.calls, [])
         self.assertIn("Uso", upd.message.reply_text.await_args.args[0])
+
+
+class TestLivros(unittest.IsolatedAsyncioTestCase):
+    def test_safe_filename(self):
+        self.assertEqual(bot._livros_nome_seguro("../../etc/Dom Casmurro.EPUB"), "Dom Casmurro.epub")
+        self.assertEqual(bot._livros_nome_seguro("..\\a\nb.epub"), "a_b.epub")
+        for nome in (None, "", ".epub", "x.sh", "livro.epub.exe", "semextensao"):
+            with self.subTest(nome=nome):
+                self.assertIsNone(bot._livros_nome_seguro(nome))
+
+    async def test_on_off_commands(self):
+        from types import SimpleNamespace as NS
+        from unittest.mock import patch
+        calls = []
+
+        def fake_run(cmd, **kw):
+            calls.append((cmd, kw.get("cwd")))
+            return NS(returncode=0, stdout="", stderr="")
+
+        with patch.object(bot.subprocess, "run", side_effect=fake_run):
+            await bot.cmd_livros(_update(99999), NS(args=["on"]))
+            await bot.cmd_livros(_update(99999), NS(args=["off"]))
+            await bot.cmd_livros(_update(99999), NS(args=["apagar"]))
+        self.assertEqual(calls, [(["docker", "compose", "up", "-d"], bot.LIVROS_DIR),
+                                 (["docker", "compose", "stop"], bot.LIVROS_DIR)])
+
+    async def test_rejects_wrong_type_large_file_and_library_off(self):
+        from types import SimpleNamespace as NS
+        from unittest.mock import AsyncMock, patch
+        casos = [("a.zip", 10, True, "Só recebo"), ("a.epub", 21 * 1024 * 1024, True, "20 MB"),
+                 ("a.epub", 10, False, "desligada")]
+        for nome, tamanho, ligada, esperado in casos:
+            with self.subTest(esperado), patch.object(bot, "_livros_running", AsyncMock(return_value=ligada)):
+                upd = _update(99999)
+                upd.message.document = NS(file_name=nome, file_size=tamanho, file_id="x")
+                ctx = NS(bot=NS(get_file=AsyncMock()))
+                await bot.handle_livro(upd, ctx)
+                self.assertIn(esperado, upd.message.reply_text.await_args.args[0])
+                ctx.bot.get_file.assert_not_awaited()
+
+    async def test_failed_send_offers_retry(self):
+        from types import SimpleNamespace as NS
+        from unittest.mock import AsyncMock, patch
+        upd = _update(99999)
+        upd.callback_query = NS(data="kindle:7", answer=AsyncMock(), edit_message_reply_markup=AsyncMock())
+        with patch.object(bot, "_livros_enviar", AsyncMock(side_effect=bot.LivrosError("❌ falhou"))):
+            await bot.on_kindle_button(upd, None)
+        botao = upd.callback_query.edit_message_reply_markup.await_args.args[0].inline_keyboard[0][0]
+        self.assertEqual(botao.callback_data, "kindle:7")
+        self.assertEqual(upd.message.reply_text.await_args.args[0], "❌ falhou")
 
 
 class _FakeSegment:

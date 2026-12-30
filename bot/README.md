@@ -28,7 +28,7 @@ somente como comandos predefinidos, protegidos pelo ID autorizado.
 ## Comandos
 
 `/status`, `/ip` (IP local do servidor), `/logs <serviço>`, `/restart <serviço>`, `/banco [on|off|status]`,
-`/links`, `/projects`, `/scan`, `/legendas`, `/rede`, `/info`, `/desktop [on|off|status]`,
+`/links`, `/projects`, `/scan`, `/legendas`, `/rede`, `/info`, `/desktop [on|off|status]`, `/livros [on|off|status]`,
 `/reboot`, `/id`, `/help` e `/ajuda`.
 
 `/desktop` liga/desliga a interface gráfica (GDM) do servidor, que inicia em modo texto

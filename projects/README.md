@@ -38,6 +38,7 @@ host ele roda como serviço `systemd`; alternativamente, configure
 | TimeTracker | timetracker.seudominio.com.br | Público (Cloudflare Tunnel) |
 | Kazari | kazari.seudominio.com.br | Público (Tunnel, código de cadastro e login) |
 | Immich | immich.lab (porta 2283) | LAN/Tailscale |
+| Calibre-Web (livros) | livros.lab (porta 8083) | LAN/Tailscale |
 
 ---
 

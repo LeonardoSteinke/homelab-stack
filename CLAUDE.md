@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Docker Compose media server stack. 11 containers na stack principal (`media_net`); observabilidade (`--profile observability`), `postgres_lab` (`manual`) e `cloudflared` (`cloudflare`) são profiles opcionais. Projetos em `projects/` (kazari, mockingbird, timetracker, immich) têm compose próprio. Bot Telegram (Marvin), Tailscale e `cloudflared` (systemd do sistema) rodam no **host**.
+Docker Compose media server stack. 11 containers na stack principal (`media_net`); observabilidade (`--profile observability`), `postgres_lab` (`manual`) e `cloudflared` (`cloudflare`) são profiles opcionais. Projetos em `projects/` (kazari, mockingbird, timetracker, immich, calibre) têm compose próprio. Bot Telegram (Marvin), Tailscale e `cloudflared` (systemd do sistema) rodam no **host**.
 
 ## Comandos rápidos
 
@@ -28,6 +28,7 @@ bash setup.sh                     # provisioning inicial
 | Homarr | 7575 | home.lab |
 | Pi-hole | 53 / 8053 | pihole.lab |
 | Immich (`projects/immich`) | 2283 | immich.lab |
+| Calibre-Web (`projects/calibre`) | 8083 | livros.lab |
 | Portainer | 9000 | — |
 | nginx-proxy | 80 / 443 | — |
 
@@ -66,6 +67,18 @@ Timers systemd de usuário (`~/.config/systemd/user/`, linger ativo):
 Compose próprio em `projects/immich` (v3 fixada; atualizar uma versão principal por vez, lendo as notas da release). Substituiu o Nextcloud (removido em 2026-12-03; dump final em `~/backups/nextcloud-removido-2026-12-03/`). Backup do iPhone pelo app do Immich. Biblioteca em `projects/immich/library` (template `{{y}}/{{MM}}`), **fora do `backup.sh`** — só o dump do Postgres entra.
 
 Máquina fraca (i5-4260U): `mem_limit` em todos os containers, concorrência 1 em thumbnails/IA, OCR e transcodificação de vídeo **desligados** (config salva no banco, tabela `system_metadata`, chave `system-config`). A GPU Haswell não acelera a IA (OpenVINO) nem decodifica HEVC.
+
+## Livros (Calibre-Web Automated)
+
+Guia do serviço: `livros/README.md` (inclui cópia do compose; atualizar junto).
+
+Compose próprio em `projects/calibre` (v4.0.8 fixada; a 5.x reescreveu o app — fazer backup e ler as notas antes de migrar). Biblioteca em `data/library`, incluída no `backup.sh`. Arquivos em `data/ingest` são **apagados** após a importação.
+
+Marvin: `/livros on|off|status`; livro enviado como documento (até 20 MB) é importado e ganha o botão **Enviar ao Kindle**. O bot entra no site com `CWA_ADMIN_PASSWORD` de `projects/calibre/.env`: ao trocar a senha do admin no site, atualizar o arquivo também. SMTP em `/admin/mailsettings` (Gmail com senha de app); e-mail do Kindle no perfil do admin.
+
+**Livro novo ou pedido de revisão:** seguir `livros/COMO_REVISAR.md` (padrão de falas, sumário e metadados; ferramenta `livros/revisar.py`; backup e cópia antes de mexer).
+
+Busca automática de metadados **desligada**: ela associou *Dom Casmurro* a outro livro. Corrigir manualmente pelo site.
 
 ## Hardware transcoding (Jellyfin)
 

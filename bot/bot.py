@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Assistente privado do homelab via Telegram: Codex somente leitura e Whisper."""
-import asyncio, ctypes, gc, json, logging, os, re, subprocess, tempfile, time, xml.etree.ElementTree as ET
-from telegram import Update, BotCommand, BotCommandScopeChat
+import asyncio, ctypes, gc, json, logging, os, re, sqlite3, subprocess, tempfile, time, xml.etree.ElementTree as ET
+from telegram import (
+    BotCommand, BotCommandScopeChat, InlineKeyboardButton, InlineKeyboardMarkup, Update,
+)
 from telegram.constants import ChatAction
 from telegram.error import NetworkError, TimedOut
 from telegram.ext import (
-    Application, ApplicationHandlerStop, CommandHandler, ContextTypes, MessageHandler,
-    TypeHandler, filters,
+    Application, ApplicationHandlerStop, CallbackQueryHandler, CommandHandler, ContextTypes,
+    MessageHandler, TypeHandler, filters,
 )
 import httpx
 
@@ -120,6 +122,7 @@ SERVICES_LIST = [
     ("Bazarr",      6767, "bazarr.lab"),
     ("Prowlarr",    9696, "prowlarr.lab"),
     ("Immich",      2283, "immich.lab"),
+    ("Livros",      8083, "livros.lab"),
     ("Pi-hole",     8053, "pihole.lab"),
     ("Homarr",      7575, "home.lab"),
     ("Portainer",   9000, None),
@@ -141,6 +144,16 @@ PROJECTS: dict[str, dict] = {
         "containers": ["timetracker"],
     },
 }
+
+# Biblioteca de livros (Calibre-Web Automated, projects/calibre).
+LIVROS_DIR       = os.environ.get("LIVROS_DIR", os.path.join(WORKSPACE, "projects/calibre"))
+LIVROS_URL       = os.environ.get("LIVROS_URL", "http://127.0.0.1:8083")
+LIVROS_CONTAINER = "calibre_web"
+LIVROS_EXTS      = (".epub", ".mobi", ".azw3", ".azw", ".fb2", ".docx", ".pdf")
+LIVROS_MAX_BYTES = 20 * 1024 * 1024   # limite de download da API de bots do Telegram
+LIVROS_IMPORT_TIMEOUT = 300
+LIVROS_ENVIO_TIMEOUT  = 120
+_livros_lock     = asyncio.Lock()     # um por vez: o livro novo é identificado pelo ID
 
 # Whisper sob demanda: carrega no primeiro áudio (~2 s em CPU) e descarrega após
 # WHISPER_IDLE_S sem uso, devolvendo ~440 MB ao sistema.
@@ -459,6 +472,157 @@ async def _project_set(project_id: str, up: bool) -> str:
         return f"⚠️ {e}"
 
 
+# ─── Livros (Calibre-Web + Send to Kindle) — helpers ─────────────────────────
+
+class LivrosError(Exception):
+    """Falha com mensagem pronta para mostrar ao administrador."""
+
+
+async def _livros_running() -> bool:
+    try:
+        r = await asyncio.to_thread(
+            subprocess.run, ["docker", "inspect", "-f", "{{.State.Running}}", LIVROS_CONTAINER],
+            capture_output=True, text=True, timeout=10,
+        )
+        return r.returncode == 0 and r.stdout.strip() == "true"
+    except Exception:
+        return False
+
+
+async def _livros_set(want_up: bool) -> str:
+    """`stop` (não `down`): com restart unless-stopped, continua desligado após reboot."""
+    cmd = ["docker", "compose"] + (["up", "-d"] if want_up else ["stop"])
+    try:
+        r = await asyncio.to_thread(
+            subprocess.run, cmd, capture_output=True, text=True, cwd=LIVROS_DIR, timeout=120,
+        )
+    except subprocess.TimeoutExpired:
+        return "⏱️ O comando excedeu o tempo limite. Confira com /livros status."
+    if r.returncode != 0:
+        return f"❌ Não consegui {'ligar' if want_up else 'desligar'} a biblioteca:\n{(r.stderr or r.stdout).strip()[:1500]}"
+    if want_up:
+        return "🟢 Biblioteca ligada: http://livros.lab (leva uns 20 s para responder)."
+    return "🔴 Biblioteca desligada. Os livros foram preservados."
+
+
+def _livros_nome_seguro(nome: str | None) -> str | None:
+    """Nome de arquivo sem diretórios nem caracteres de controle; None se o formato não serve."""
+    base = re.sub(r"[^\w .,()\-]", "_", os.path.basename((nome or "").replace("\\", "/"))).strip(" .")
+    raiz, ext = os.path.splitext(base)
+    if not raiz or ext.lower() not in LIVROS_EXTS:
+        return None
+    return raiz[:120] + ext.lower()
+
+
+def _livros_query(sql: str, args: tuple = ()) -> list[tuple]:
+    db = os.path.join(LIVROS_DIR, "data/library/metadata.db")
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=10)
+    try:
+        return con.execute(sql, args).fetchall()
+    finally:
+        con.close()
+
+
+def _livros_ultimo_id() -> int:
+    return _livros_query("SELECT COALESCE(MAX(id), 0) FROM books")[0][0]
+
+
+def _livros_info(book_id: int) -> dict | None:
+    rows = _livros_query("SELECT title, path, has_cover FROM books WHERE id = ?", (book_id,))
+    if not rows:
+        return None
+    titulo, path, has_cover = rows[0]
+    autores = [a for (a,) in _livros_query(
+        "SELECT a.name FROM authors a JOIN books_authors_link l ON l.author = a.id "
+        "WHERE l.book = ? ORDER BY l.id", (book_id,))]
+    formatos = [f for (f,) in _livros_query("SELECT format FROM data WHERE book = ?", (book_id,))]
+    capa = os.path.join(LIVROS_DIR, "data/library", path, "cover.jpg")
+    return {
+        "id": book_id, "titulo": titulo, "autores": ", ".join(a.replace("|", ",") for a in autores),
+        "formatos": formatos, "capa": capa if has_cover and os.path.isfile(capa) else None,
+    }
+
+
+def _livros_ingest_ocioso() -> bool:
+    try:
+        with open(os.path.join(LIVROS_DIR, "data/config/cwa_ingest_status")) as f:
+            return f.read().strip().split(":")[0] in ("idle", "completed")
+    except OSError:
+        return True
+
+
+async def _livros_importar(origem: str, nome: str) -> dict:
+    """Entrega o arquivo à pasta de entrada e espera o livro aparecer na biblioteca."""
+    async with _livros_lock:
+        antes = await asyncio.to_thread(_livros_ultimo_id)
+        destino = os.path.join(LIVROS_DIR, "data/ingest", nome)
+        # Mesma partição: o rename é atômico e a importação nunca vê arquivo pela metade.
+        os.replace(origem, destino)
+        fim = time.monotonic() + LIVROS_IMPORT_TIMEOUT
+        while time.monotonic() < fim:
+            await asyncio.sleep(1)
+            novo = await asyncio.to_thread(_livros_ultimo_id)
+            if novo > antes and not os.path.exists(destino) and _livros_ingest_ocioso():
+                info = await asyncio.to_thread(_livros_info, novo)
+                if info:
+                    return info
+        raise LivrosError("⚠️ O livro não entrou na biblioteca. Pode estar corrompido ou ter DRM; "
+                          "veja `docker logs calibre_web`.")
+
+
+def _livros_senha() -> str:
+    try:
+        with open(os.path.join(LIVROS_DIR, ".env")) as f:
+            for line in f:
+                if line.startswith("CWA_ADMIN_PASSWORD="):
+                    return line.split("=", 1)[1].strip()
+    except OSError:
+        pass
+    raise LivrosError("⚠️ Falta CWA_ADMIN_PASSWORD em projects/calibre/.env.")
+
+
+def _csrf(html: str) -> str:
+    m = re.search(r'name="csrf_token"[^>]*value="([^"]+)"', html)
+    return m.group(1) if m else ""
+
+
+async def _livros_enviar(book_id: int) -> str:
+    """Pede o envio ao Calibre-Web e acompanha a tarefa até o e-mail sair (ou falhar)."""
+    info = await asyncio.to_thread(_livros_info, book_id)
+    if not info:
+        raise LivrosError("⚠️ Esse livro não está mais na biblioteca.")
+    formato = next((f for f in ("EPUB", "PDF", "DOCX") if f in info["formatos"]), None)
+    if not formato:
+        raise LivrosError("⚠️ O livro não tem um formato que o Send to Kindle aceite.")
+    async with httpx.AsyncClient(base_url=LIVROS_URL, timeout=30) as web:
+        token = _csrf((await web.get("/login")).text)
+        r = await web.post("/login", data={
+            "csrf_token": token, "username": "admin", "password": _livros_senha()})
+        if r.status_code != 302:
+            raise LivrosError("⚠️ O Calibre-Web recusou o login. Se você trocou a senha do admin, "
+                              "atualize CWA_ADMIN_PASSWORD em projects/calibre/.env.")
+        token = _csrf((await web.get("/me")).text)
+        vistas = {t.get("task_id") for t in (await web.get("/ajax/emailstat")).json()}
+        r = await web.post(f"/send/{book_id}/{formato}/0", headers={"X-CSRFToken": token})
+        r.raise_for_status()
+        resposta = r.json()[0]
+        if resposta["type"] != "success":
+            raise LivrosError(f"⚠️ {resposta['message']}")
+        fim = time.monotonic() + LIVROS_ENVIO_TIMEOUT
+        while time.monotonic() < fim:
+            await asyncio.sleep(1)
+            novas = [t for t in (await web.get("/ajax/emailstat")).json()
+                     if t.get("task_id") not in vistas and f"/book/{book_id}" in str(t.get("taskMessage"))]
+            if not novas:
+                continue
+            if novas[-1].get("stat") == 3:   # STAT_FINISH_SUCCESS
+                return "✅ Enviado. A Amazon costuma entregar em alguns minutos."
+            if novas[-1].get("stat") in (1, 4, 5):   # falhou, encerrada, cancelada
+                raise LivrosError("❌ O e-mail não saiu. Confira a senha de app do Gmail em "
+                                  "http://livros.lab/admin/mailsettings")
+    raise LivrosError("⏱️ O envio ainda está na fila. Acompanhe em http://livros.lab/tasks")
+
+
 # ─── Handlers ────────────────────────────────────────────────────────────────
 
 @auth
@@ -525,6 +689,7 @@ async def cmd_help(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         "/scan — sincronização de mídia\n/legendas — busca no Bazarr\n"
         "/rede — qualidade da rede\n/info — estado do bot\n"
         "/desktop `on|off|status` — interface gráfica do servidor\n"
+        "/livros `on|off|status` — biblioteca (mande um EPUB para enviar ao Kindle)\n"
         "/reboot — reinicia o bot\n/ajuda — exemplos de mensagens",
         parse_mode="Markdown",
     )
@@ -631,6 +796,83 @@ async def cmd_banco(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
     await update.message.chat.send_action(ChatAction.TYPING)
     await send_chunks(update, await _postgres_lab_set(want_up))
+
+
+@master_only
+async def cmd_livros(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Liga, desliga ou consulta a biblioteca de livros."""
+    action = ctx.args[0].lower() if ctx.args else "status"
+    if action not in ("on", "off", "status"):
+        await update.message.reply_text("Uso: /livros on|off|status")
+        return
+    if action == "status":
+        estado = "🟢 ligada — http://livros.lab" if await _livros_running() else "🔴 desligada"
+        await update.message.reply_text(f"Biblioteca: {estado}")
+        return
+    await update.message.chat.send_action(ChatAction.TYPING)
+    await send_chunks(update, await _livros_set(action == "on"))
+
+
+@master_only
+async def handle_livro(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Recebe um livro como documento, importa e oferece o envio ao Kindle."""
+    doc = update.message.document
+    nome = _livros_nome_seguro(doc.file_name)
+    if not nome:
+        await update.message.reply_text("📚 Só recebo livros: " + ", ".join(e[1:] for e in LIVROS_EXTS) + ".")
+        return
+    if (doc.file_size or 0) > LIVROS_MAX_BYTES:
+        await update.message.reply_text("⚠️ O Telegram só me deixa baixar até 20 MB. Envie por http://livros.lab")
+        return
+    if not await _livros_running():
+        await update.message.reply_text("🔴 A biblioteca está desligada. Use /livros on e mande de novo.")
+        return
+    await update.message.reply_text("📥 Importando...")
+    fd, tmp = tempfile.mkstemp(prefix=".telegram-", dir=os.path.join(LIVROS_DIR, "data"))
+    os.close(fd)
+    try:
+        await (await ctx.bot.get_file(doc.file_id)).download_to_drive(tmp)
+        os.chmod(tmp, 0o644)
+        info = await _livros_importar(tmp, nome)
+    except LivrosError as e:
+        await update.message.reply_text(str(e))
+        return
+    except Exception as e:
+        logger.error("Falha ao importar livro [%s]: %s", type(e).__name__, e)
+        await update.message.reply_text("⚠️ Falha ao importar o livro. Veja os logs do bot.")
+        return
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    texto = f"📖 {info['titulo']}\n✍️ {info['autores']}"[:1000]
+    botoes = InlineKeyboardMarkup([
+        [InlineKeyboardButton("📤 Enviar ao Kindle", callback_data=f"kindle:{info['id']}")],
+    ])
+    if info["capa"]:
+        with open(info["capa"], "rb") as capa:
+            await update.message.reply_photo(capa, caption=texto, reply_markup=botoes)
+    else:
+        await update.message.reply_text(texto, reply_markup=botoes)
+
+
+@master_only
+async def on_kindle_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer("Enviando...")
+    await query.edit_message_reply_markup(None)   # evita envio duplicado por toque repetido
+    book_id = int(query.data.split(":")[1])
+    try:
+        resultado = await _livros_enviar(book_id)
+    except LivrosError as e:
+        resultado = str(e)
+    except httpx.HTTPError as e:
+        logger.warning("Calibre-Web não respondeu: %s", type(e).__name__)
+        resultado = "⚠️ A biblioteca não respondeu. Confira com /livros status."
+    if not resultado.startswith("✅"):
+        await query.edit_message_reply_markup(InlineKeyboardMarkup([
+            [InlineKeyboardButton("🔁 Tentar de novo", callback_data=f"kindle:{book_id}")],
+        ]))
+    await update.effective_message.reply_text(resultado)
 
 
 @master_only
@@ -1024,7 +1266,8 @@ async def on_startup(app: Application):
         BotCommand("restart", "reinicia um serviço"), BotCommand("banco", "controla PostgreSQL"),
         BotCommand("links", "endereços dos serviços"), BotCommand("projects", "controle dos projetos"),
         BotCommand("scan", "rescan e sync de mídia"), BotCommand("legendas", "busca no Bazarr"),
-        BotCommand("rede", "mede qualidade de rede"), BotCommand("desktop", "interface gráfica on/off"), BotCommand("info", "detalhes do bot"),
+        BotCommand("rede", "mede qualidade de rede"), BotCommand("desktop", "interface gráfica on/off"),
+        BotCommand("livros", "biblioteca on/off"), BotCommand("info", "detalhes do bot"),
         BotCommand("selftest", "suíte interna"), BotCommand("reboot", "reinicia o bot"),
         BotCommand("id", "mostra seu ID"), BotCommand("help", "comandos disponíveis"),
         BotCommand("ajuda", "exemplos"),
@@ -1068,17 +1311,21 @@ def main():
     app.add_handler(CommandHandler("reboot",  cmd_reboot))
     app.add_handler(CommandHandler("rede",    cmd_rede))
     app.add_handler(CommandHandler("desktop", cmd_desktop))
+    app.add_handler(CommandHandler("livros",  cmd_livros))
     app.add_handler(CommandHandler("help",    cmd_help))
     app.add_handler(CommandHandler("ajuda",   cmd_ajuda))
     app.add_handler(CommandHandler("id",      cmd_id))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
     app.add_handler(MessageHandler(filters.VOICE | filters.AUDIO, handle_voice))
+    # block=False: importar/enviar leva minutos e não pode travar os outros comandos.
+    app.add_handler(MessageHandler(filters.Document.ALL, handle_livro, block=False))
+    app.add_handler(CallbackQueryHandler(on_kindle_button, pattern=r"^kindle:\d+$", block=False))
 
     if MASTER_ID is None:
         logger.error("Sem TELEGRAM_USER_ID válido: o bot vai ignorar todas as mensagens")
     logger.info("Bot iniciado | Codex %s | acesso restrito ao administrador", CODEX_MODEL)
-    # Só mensagens novas: edições, callbacks, grupos/canais e afins nem chegam ao bot.
-    app.run_polling(allowed_updates=[Update.MESSAGE], drop_pending_updates=True)
+    # Só mensagens novas e botões: edições, grupos/canais e afins nem chegam ao bot.
+    app.run_polling(allowed_updates=[Update.MESSAGE, Update.CALLBACK_QUERY], drop_pending_updates=True)
 
 
 if __name__ == "__main__":

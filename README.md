@@ -127,6 +127,7 @@ Com **Tailscale** ligado no dispositivo, tudo abre por nome, em casa ou fora:
 | 🎬 Filmes/Séries | http://jellyfin.lab · http://radarr.lab · http://sonarr.lab |
 | 📥 Downloads | http://qbit.lab |
 | 📷 Fotos | http://immich.lab |
+| 📚 Livros | http://livros.lab |
 
 Na LAN sem Tailscale, use o IP do servidor com a porta (ex.: `http://<ip>:8096`).
 

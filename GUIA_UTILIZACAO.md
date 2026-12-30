@@ -17,6 +17,7 @@ Tailscale, na LAN, use o IP direto com a porta.
 | **Homarr** (dashboard) | http://home.lab | http://192.168.0.10:7575 |
 | **Jellyfin** | http://jellyfin.lab | http://192.168.0.10:8096 |
 | **Immich** (fotos) | http://immich.lab | http://192.168.0.10:2283 |
+| **Calibre-Web** (livros) | http://livros.lab | http://192.168.0.10:8083 |
 | **Prowlarr** | http://prowlarr.lab | http://192.168.0.10:9696 |
 | **Radarr** | http://radarr.lab | http://192.168.0.10:7878 |
 | **Sonarr** | http://sonarr.lab | http://192.168.0.10:8989 |
@@ -201,6 +202,19 @@ Rede*, use o IP da LAN em casa e `immich.lab` fora (via Tailscale).
 cd projects/immich && docker compose ps        # status
 docker compose logs -f immich-server           # logs
 ```
+
+---
+
+## Calibre-Web — livros e Kindle
+
+**URL:** http://livros.lab
+
+- **Adicionar:** enviar o EPUB pelo site ou mandar o arquivo (até 20 MB) para o Marvin.
+- **Mandar ao Kindle:** botão **Enviar ao Kindle** no Marvin ou o ícone de envio na página do livro.
+- **Ligar e desligar:** `/livros on`, `/livros off` e `/livros status` no Marvin.
+- **Livro corrigido:** a cópia que já está no Kindle não se atualiza; excluir de lá e enviar de novo.
+
+Guia completo (estrutura, configuração, backup e problemas comuns): [`livros/README.md`](livros/README.md).
 
 ---
 

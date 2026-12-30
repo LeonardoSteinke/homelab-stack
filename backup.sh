@@ -48,7 +48,7 @@ docker run --rm \
       --exclude="bot/venv" --exclude="*/__pycache__" \
       --exclude="*.log" --exclude="*/node_modules" \
       .env config bot observability \
-      $(ls -d projects/*/.env projects/*/data 2>/dev/null)
+      $(ls -d projects/*/.env projects/*/docker-compose.yml projects/*/data 2>/dev/null)
     chown -R '"$(id -u):$(id -g)"' /dst
   '
 
