@@ -1,8 +1,7 @@
 # Guia de Utilização — Media Server
 
-Homelab v2 no **Mac mini 7,1** com Ubuntu 24.04 e Docker. Ethernet `192.168.0.12`
-é a rota preferida; Wi-Fi `192.168.0.15` é fallback. O watcher atualiza o DNS
-local após mudanças de IP. Acesso recomendado: **Tailscale ligado + nomes `.lab`**
+Homelab v2 no **Mac mini 7,1** com Ubuntu 24.04 e Docker. Ethernet é a rota
+preferida; Wi-Fi é fallback. O watcher atualiza o DNS local após mudanças de IP. Acesso recomendado: **Tailscale ligado + nomes `.lab`**
 (funcionam em casa e fora). O painel central é o **Homarr** em `http://home.lab`.
 
 ---
@@ -12,19 +11,23 @@ local após mudanças de IP. Acesso recomendado: **Tailscale ligado + nomes `.la
 Com **Tailscale** ligado no dispositivo, use os nomes `.lab` (sem porta). Sem
 Tailscale, na LAN, use o IP direto com a porta.
 
+> **`IP_DO_SERVIDOR`:** o IP da rede local é dinâmico e pode mudar, por isso não
+> fica escrito aqui. Para ver o atual, rode no servidor, na pasta do projeto:
+> `grep ^LOCAL_IP= .env` (o valor é atualizado sozinho).
+
 | Serviço | Nome (`.lab`, via Tailscale) | LAN direto |
 |---|---|---|
-| **Homarr** (dashboard) | http://home.lab | http://192.168.0.12:7575 |
-| **Jellyfin** | http://jellyfin.lab | http://192.168.0.12:8096 |
-| **Immich** (fotos) | http://immich.lab | http://192.168.0.12:2283 |
-| **Calibre-Web** (livros) | http://livros.lab | http://192.168.0.12:8083 |
-| **Prowlarr** | http://prowlarr.lab | http://192.168.0.12:9696 |
-| **Radarr** | http://radarr.lab | http://192.168.0.12:7878 |
-| **Sonarr** | http://sonarr.lab | http://192.168.0.12:8989 |
-| **Bazarr** | http://bazarr.lab | http://192.168.0.12:6767 |
-| **qBittorrent** | http://qbit.lab | http://192.168.0.12:8080 |
-| **Pi-hole** | http://pihole.lab | http://192.168.0.12:8053/admin |
-| **Portainer** | — | http://192.168.0.12:9000 |
+| **Homarr** (dashboard) | http://home.lab | http://IP_DO_SERVIDOR:7575 |
+| **Jellyfin** | http://jellyfin.lab | http://IP_DO_SERVIDOR:8096 |
+| **Immich** (fotos) | http://immich.lab | http://IP_DO_SERVIDOR:2283 |
+| **Calibre-Web** (livros) | http://livros.lab | http://IP_DO_SERVIDOR:8083 |
+| **Prowlarr** | http://prowlarr.lab | http://IP_DO_SERVIDOR:9696 |
+| **Radarr** | http://radarr.lab | http://IP_DO_SERVIDOR:7878 |
+| **Sonarr** | http://sonarr.lab | http://IP_DO_SERVIDOR:8989 |
+| **Bazarr** | http://bazarr.lab | http://IP_DO_SERVIDOR:6767 |
+| **qBittorrent** | http://qbit.lab | http://IP_DO_SERVIDOR:8080 |
+| **Pi-hole** | http://pihole.lab | http://IP_DO_SERVIDOR:8053/admin |
+| **Portainer** | — | http://IP_DO_SERVIDOR:9000 |
 
 > Como os `.lab` funcionam: o Pi-hole resolve `*.lab` → IP Tailscale do servidor e
 > o nginx-proxy roteia por nome. Detalhes em `CLAUDE.md` → "Local domain names".
@@ -78,7 +81,7 @@ Tempo estimado após download: ~5–10 minutos para import + legenda.
 
 ## Homarr — Dashboard
 
-**Link:** http://home.lab (ou http://192.168.0.12:7575)
+**Link:** http://home.lab (ou http://IP_DO_SERVIDOR:7575)
 
 Painel central com atalhos e status de todos os serviços. Os tiles já estão
 configurados: cada um faz o **status check** pelo nome do container (rede Docker
@@ -91,7 +94,7 @@ erro de conexão, confira que a URL de ping usa o nome do container (ex:
 
 ## Prowlarr — Gerenciador de indexadores
 
-**Link:** http://192.168.0.12:9696
+**Link:** http://IP_DO_SERVIDOR:9696
 
 Ponto central que conecta os indexadores ao Radarr e Sonarr.
 
@@ -103,7 +106,7 @@ Ponto central que conecta os indexadores ao Radarr e Sonarr.
 
 ## Radarr — Automação de filmes
 
-**Link:** http://192.168.0.12:7878
+**Link:** http://IP_DO_SERVIDOR:7878
 
 **Adicionar um filme:**
 1. Clique em **+ Add Movies** → pesquise o título
@@ -127,7 +130,7 @@ Ponto central que conecta os indexadores ao Radarr e Sonarr.
 
 ## Sonarr — Automação de séries
 
-**Link:** http://192.168.0.12:8989
+**Link:** http://IP_DO_SERVIDOR:8989
 
 **Adicionar uma série:**
 1. Clique em **+ Add Series** → pesquise o título
@@ -141,7 +144,7 @@ Ponto central que conecta os indexadores ao Radarr e Sonarr.
 
 ## Bazarr — Legendas automáticas (pt-BR)
 
-**Link:** http://192.168.0.12:6767
+**Link:** http://IP_DO_SERVIDOR:6767
 
 **Configuração atual:**
 - Idioma: pt-BR
@@ -164,7 +167,7 @@ docker exec bazarr ffs "/movies/<pasta>/<video>.mkv" \
 
 ## qBittorrent — Cliente de download
 
-**Link:** http://192.168.0.12:8080
+**Link:** http://IP_DO_SERVIDOR:8080
 
 - Downloads completos: `/downloads/`
 - Downloads incompletos: `/downloads/incomplete/`
@@ -178,7 +181,7 @@ Para resetar senha: pare o container, delete `config/qbittorrent/qBittorrent/qBi
 ## Jellyfin — Media server principal
 
 **Acesso remoto (só via Tailscale):** http://jellyfin.lab ou http://100.64.0.10:8096
-**Link LAN:** http://192.168.0.12:8096
+**Link LAN:** http://IP_DO_SERVIDOR:8096
 
 **Bibliotecas:**
 - Filmes → `/media/filmes`
@@ -188,13 +191,15 @@ Para resetar senha: pare o container, delete `config/qbittorrent/qBittorrent/qBi
 **Transcodificação por hardware:** Intel VAAPI via `/dev/dri` (Intel UHD 630)
 - Ativar em: Settings → Playback → Transcoding → VA-API
 
-**App em TV/celular:** use o app Jellyfin, adicione servidor com IP `192.168.0.12` porta `8096`.
+**App em TV/celular:** use o app Jellyfin, adicione servidor com IP `IP_DO_SERVIDOR` porta `8096`. Se o app parar de conectar,
+o IP pode ter mudado: confira o atual e atualize no app, ou reserve um IP fixo para o
+servidor no roteador.
 
 ---
 
 ## Immich — fotos e vídeos
 
-**Link:** http://immich.lab (Tailscale) · **LAN:** http://192.168.0.12:2283
+**Link:** http://immich.lab (Tailscale) · **LAN:** http://IP_DO_SERVIDOR:2283
 
 Substituiu o Nextcloud em 2026-12-03. Compose em `projects/immich/`, fotos em
 `projects/immich/library/` (pastas ano/mês, **fora do backup diário**).
@@ -225,7 +230,7 @@ Guia completo (estrutura, configuração, backup e problemas comuns): [`livros/R
 
 ## Pi-hole — DNS com bloqueio de anúncios
 
-**Link:** http://192.168.0.12:8053/admin
+**Link:** http://IP_DO_SERVIDOR:8053/admin
 
 Bloqueia anúncios e trackers no nível de DNS para todos os dispositivos da rede.
 

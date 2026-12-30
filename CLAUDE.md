@@ -106,7 +106,7 @@ Projetos públicos (`projects.conf`) usam `real_ip` (IP do visitante vindo do Cl
 
 **Gotchas:** qBittorrent exige `Host qbittorrent:8080` (não `$host`) — senão 401/CSRF. Homarr (v2, `homarr-labs`, dados em `config/homarr/appdata`) precisa de `HOSTNAME=0.0.0.0` no compose e de `HOMARR_SECRET_KEY` fixa no `.env`; sem navegador, conta admin via `docker exec homarr homarr recreate-admin -u <user>`.
 
-Sem Tailscale na LAN: usar IP direto (ex: `http://192.168.0.12:8096`).
+Sem Tailscale na LAN: usar o IP atual (`LOCAL_IP` no `.env`; é dinâmico, não escrever nos guias) com a porta, ex.: `http://<LOCAL_IP>:8096`.
 
 FlareSolverr não publica porta: só o Prowlarr o usa, via `http://flaresolverr:8191` (indexers com tag `1`).
 
