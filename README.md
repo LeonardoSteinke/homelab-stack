@@ -154,7 +154,8 @@ Galáxias*: brilhante, seco e pessimista — mas sempre prestativo.
 Configurado para baixar **só 720p/1080p de verdade** e **rejeitar gravações de
 cinema** (CAM, TS, TELESYNC, TELECINE, SCR, R5, WORKPRINT) — bloqueio duplo: pela
 qualidade não permitida no perfil + um *custom format* com score `-10000`. Teto de
-tamanho em 85 MB/min (~10 GB para um filme de 2h).
+tamanho em 85 MB/min (~10 GB para um filme de 2h). Dual audio só com dublagem
+**PT-BR**.
 
 ---
 

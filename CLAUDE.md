@@ -82,6 +82,18 @@ Marvin: `/livros on|off|status`; livro enviado como documento (até 20 MB) é im
 
 Busca automática de metadados **desligada**: ela associou *Dom Casmurro* a outro livro. Corrigir manualmente pelo site.
 
+## Regras de áudio e legenda (filmes e séries)
+
+**Áudio:** dual audio só se a dublagem for PT-BR. No Sonarr e no Radarr, os custom formats `Dub estrangeira (não PT-BR)` e `Dual/Multi sem PT-BR` valem −10000 em todos os perfis (score mínimo 0). Foram criados pela API, **não** pelo `setup.sh`: numa instalação nova, restaurar do backup ou recriar.
+
+**Legenda, nesta ordem:** (1) embutida em PT-BR → não baixar externa; (2) senão, conferir se a baixada é do episódio certo e está no tempo; (3) sem uma correta, traduzir a inglesa embutida, mantendo-a. O Bazarr já faz o passo 1, mas o 2 é manual: ele aceitou legenda de outro filme e outras com até 48 s de desvio, mesmo com score acima de 93%.
+
+**Conferir sincronia:** comparar os tempos com uma legenda embutida ou oficial do mesmo vídeo. Desvio constante → deslocar; desvio que muda ao longo do episódio (cortes diferentes) → realinhar por trecho.
+
+**Sonarr — temporadas antigas:** só o RSS roda sozinho; usar **Search Monitored** ao adicionar a série. `upgradeAllowed` está desligado: ter um único episódio da temporada faz o pacote ser recusado com "Existing file meets cutoff" (enviar pela busca interativa; o episódio existente pode ser **substituído**, e não há lixeira configurada). Pacotes de várias temporadas também são recusados: enviar escolhendo os episódios.
+
+**Bazarr:** único provedor `opensubtitlescom`, com limite diário; ao estourar, volta sozinho em algumas horas.
+
 ## Hardware transcoding (Jellyfin)
 
 Intel VAAPI/QSV via `/dev/dri`, GIDs `44` (video) e `992` (render). **HEVC encode não suportado**; H264 só em modo CQP (`-qp 26` alta qualidade, `-qp 28` menor). `encode_light.sh` cria versão leve de filmes pesados.
