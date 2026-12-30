@@ -4,7 +4,8 @@ Stack privada: Grafana, Prometheus, Alertmanager, Loki, Alloy, Node Exporter,
 cAdvisor e Blackbox Exporter.
 
 A stack é opcional e usa o perfil `observability`, para não consumir recursos
-quando desnecessária. Para ativá-la, use `docker compose --profile observability`.
+quando desnecessária. O `setup.sh` liga e prepara tudo: escolha **monitoramento**. Os
+endereços vigiados ficam em `prometheus/alvos/*.yml`; edite para incluir os seus projetos.
 
 - Grafana: http://grafana.lab ou http://<IP>:3001
 - Usuário inicial: `admin`; senha em `observability/secrets/grafana_admin_password`

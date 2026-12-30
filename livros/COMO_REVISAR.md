@@ -70,4 +70,3 @@ calibredb $L embed_metadata ID
 
 - Não usar "buscar metadados" do site sem conferir: já trocou *Dom Casmurro* por outro livro e pôs em Nárnia os dados de outra edição e outro tradutor.
 - Não reescrever a tradução. Só formatação, acentos e erros de digitalização.
-

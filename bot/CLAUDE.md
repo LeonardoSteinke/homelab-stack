@@ -1,10 +1,10 @@
 # Marvin — homelab assistant context
 
-Docker Compose project root: `/home/usuario/workspace/Media_Server`
+Docker Compose project root: a pasta deste repositório
 
 Always use the full path for docker commands:
 ```
-cd /home/usuario/workspace/Media_Server && docker compose <cmd>
+cd <repositório> && docker compose <cmd>
 ```
 
 ## Services

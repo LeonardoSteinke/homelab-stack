@@ -1,0 +1,8 @@
+{
+  "meuapp": {
+    "name": "Meu App",
+    "dir": "meuapp",
+    "url": "meuapp.seudominio.com.br",
+    "containers": ["meuapp"]
+  }
+}

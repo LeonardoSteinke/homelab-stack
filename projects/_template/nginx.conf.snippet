@@ -3,7 +3,7 @@
 #   docker exec nginx-proxy nginx -t && docker exec nginx-proxy nginx -s reload
 # Público: adicionar o hostname no /etc/cloudflared/config.yml (httpHostHeader).
 #
-# $client_proto e o real_ip já estão definidos no projects.conf: a app recebe o
+# $client_proto e o real_ip já estão definidos no default.conf: a app recebe o
 # protocolo e o IP reais do visitante (use `app.set('trust proxy', 1)`).
 
 server {

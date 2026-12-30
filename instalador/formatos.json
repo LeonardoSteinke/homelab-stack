@@ -1,0 +1,645 @@
+{
+ "radarr": [
+  {
+   "name": "Cam/Bootleg",
+   "includeCustomFormatWhenRenaming": false,
+   "specifications": [
+    {
+     "name": "CAM",
+     "implementation": "ReleaseTitleSpecification",
+     "negate": false,
+     "required": false,
+     "fields": [
+      {
+       "name": "value",
+       "value": "\\bHDCAM\\b|\\bCAM-?Rip\\b|(?<=(?:19|20)\\d\\d.*)\\b(?:HD-?)?CAM\\b"
+      }
+     ]
+    },
+    {
+     "name": "TELESYNC",
+     "implementation": "ReleaseTitleSpecification",
+     "negate": false,
+     "required": false,
+     "fields": [
+      {
+       "name": "value",
+       "value": "\\b(?:HD-?)?TS\\b|\\bTELESYNC\\b|\\bP(?:re)?DVD\\b"
+      }
+     ]
+    },
+    {
+     "name": "TELECINE",
+     "implementation": "ReleaseTitleSpecification",
+     "negate": false,
+     "required": false,
+     "fields": [
+      {
+       "name": "value",
+       "value": "\\b(?:HD-?)?TC\\b|\\bTELECINE\\b"
+      }
+     ]
+    },
+    {
+     "name": "SCREENER",
+     "implementation": "ReleaseTitleSpecification",
+     "negate": false,
+     "required": false,
+     "fields": [
+      {
+       "name": "value",
+       "value": "\\bDVD-?SCR(?:EENER)?\\b|\\bBD-?SCR\\b|\\bSCR\\b"
+      }
+     ]
+    },
+    {
+     "name": "R5/R6",
+     "implementation": "ReleaseTitleSpecification",
+     "negate": false,
+     "required": false,
+     "fields": [
+      {
+       "name": "value",
+       "value": "\\bR[56]\\b"
+      }
+     ]
+    },
+    {
+     "name": "WORKPRINT",
+     "implementation": "ReleaseTitleSpecification",
+     "negate": false,
+     "required": false,
+     "fields": [
+      {
+       "name": "value",
+       "value": "\\bWORKPRINT\\b|\\bWP\\b"
+      }
+     ]
+    }
+   ],
+   "nota": -10000
+  },
+  {
+   "name": "Fan Restoration Block",
+   "includeCustomFormatWhenRenaming": false,
+   "specifications": [
+    {
+     "name": "Fan Restoration Tags",
+     "implementation": "ReleaseTitleSpecification",
+     "negate": false,
+     "required": false,
+     "fields": [
+      {
+       "name": "value",
+       "value": "Despecialized|D.80|SARTRE|Harmy|hairy.hen"
+      }
+     ]
+    }
+   ],
+   "nota": -9999
+  },
+  {
+   "name": "Áudio PT-BR",
+   "includeCustomFormatWhenRenaming": false,
+   "specifications": [
+    {
+     "name": "Marcador PT/DUAL",
+     "implementation": "ReleaseTitleSpecification",
+     "negate": false,
+     "required": true,
+     "fields": [
+      {
+       "name": "value",
+       "value": "(?i)([.\\- ]POR[.\\- ]|[.\\- ]PT[-.]?BR[.\\- ]|PORTUGUESE|DUAL[.\\-_ ]?AUDIO|DUAL[.\\-_ ]?(?:POR|PT)|MULTI[.\\-_ ]?(?:POR|PT)|DUBLADO)"
+      }
+     ]
+    }
+   ],
+   "nota": 5
+  },
+  {
+   "name": "Legenda PT-BR",
+   "includeCustomFormatWhenRenaming": false,
+   "specifications": [
+    {
+     "name": "Marcador Legenda PT",
+     "implementation": "ReleaseTitleSpecification",
+     "negate": false,
+     "required": true,
+     "fields": [
+      {
+       "name": "value",
+       "value": "(?i)(LEG[.\\-_ ]?PT|SUB[.\\-_ ]?PT|LEGENDAS?[.\\-_ ]?PT|PORTUGUESE[.\\-_ ]?SUB|SUBS?[.\\-_ ]?POR)"
+      }
+     ]
+    }
+   ],
+   "nota": 2
+  },
+  {
+   "name": "Dublado Sem Original",
+   "includeCustomFormatWhenRenaming": false,
+   "specifications": [
+    {
+     "name": "Tem DUB",
+     "implementation": "ReleaseTitleSpecification",
+     "negate": false,
+     "required": true,
+     "fields": [
+      {
+       "name": "value",
+       "value": "(?i)(DUBLADO|[.\\-_ ]DUB[.\\-_ ])"
+      }
+     ]
+    },
+    {
+     "name": "Sem DUAL/MULTI/ORIGINAL",
+     "implementation": "ReleaseTitleSpecification",
+     "negate": true,
+     "required": true,
+     "fields": [
+      {
+       "name": "value",
+       "value": "(?i)(DUAL|MULTI|ORIGINAL)"
+      }
+     ]
+    }
+   ],
+   "nota": -10
+  },
+  {
+   "name": "Dub estrangeira (não PT-BR)",
+   "includeCustomFormatWhenRenaming": false,
+   "specifications": [
+    {
+     "name": "Além do original",
+     "implementation": "LanguageSpecification",
+     "negate": false,
+     "required": true,
+     "fields": [
+      {
+       "name": "value",
+       "value": -2
+      },
+      {
+       "name": "exceptLanguage",
+       "value": true
+      }
+     ]
+    },
+    {
+     "name": "Além do inglês",
+     "implementation": "LanguageSpecification",
+     "negate": false,
+     "required": true,
+     "fields": [
+      {
+       "name": "value",
+       "value": 1
+      },
+      {
+       "name": "exceptLanguage",
+       "value": true
+      }
+     ]
+    },
+    {
+     "name": "Sem PT-BR",
+     "implementation": "LanguageSpecification",
+     "negate": true,
+     "required": true,
+     "fields": [
+      {
+       "name": "value",
+       "value": 30
+      },
+      {
+       "name": "exceptLanguage",
+       "value": false
+      }
+     ]
+    },
+    {
+     "name": "Sem PT",
+     "implementation": "LanguageSpecification",
+     "negate": true,
+     "required": true,
+     "fields": [
+      {
+       "name": "value",
+       "value": 18
+      },
+      {
+       "name": "exceptLanguage",
+       "value": false
+      }
+     ]
+    },
+    {
+     "name": "Sem marcador PT",
+     "implementation": "ReleaseTitleSpecification",
+     "negate": true,
+     "required": true,
+     "fields": [
+      {
+       "name": "value",
+       "value": "(?i)\\b(POR|PT|PT[-. ]?BR|PORTUGUESE|PORTUGU[EÊ]S|DUBLADO|NACIONAL)\\b"
+      }
+     ]
+    },
+    {
+     "name": "Idioma conhecido",
+     "implementation": "LanguageSpecification",
+     "negate": true,
+     "required": true,
+     "fields": [
+      {
+       "name": "value",
+       "value": 0
+      },
+      {
+       "name": "exceptLanguage",
+       "value": false
+      }
+     ]
+    }
+   ],
+   "nota": -10000
+  },
+  {
+   "name": "Dual/Multi sem PT-BR",
+   "includeCustomFormatWhenRenaming": false,
+   "specifications": [
+    {
+     "name": "Marcador dual/multi",
+     "implementation": "ReleaseTitleSpecification",
+     "negate": false,
+     "required": true,
+     "fields": [
+      {
+       "name": "value",
+       "value": "(?i)\\b(DUAL|MULTI)\\b(?![-_. ]?SUBS?\\b)"
+      }
+     ]
+    },
+    {
+     "name": "Sem PT-BR",
+     "implementation": "LanguageSpecification",
+     "negate": true,
+     "required": true,
+     "fields": [
+      {
+       "name": "value",
+       "value": 30
+      },
+      {
+       "name": "exceptLanguage",
+       "value": false
+      }
+     ]
+    },
+    {
+     "name": "Sem PT",
+     "implementation": "LanguageSpecification",
+     "negate": true,
+     "required": true,
+     "fields": [
+      {
+       "name": "value",
+       "value": 18
+      },
+      {
+       "name": "exceptLanguage",
+       "value": false
+      }
+     ]
+    },
+    {
+     "name": "Sem marcador PT",
+     "implementation": "ReleaseTitleSpecification",
+     "negate": true,
+     "required": true,
+     "fields": [
+      {
+       "name": "value",
+       "value": "(?i)\\b(POR|PT|PT[-. ]?BR|PORTUGUESE|PORTUGU[EÊ]S|DUBLADO|NACIONAL)\\b"
+      }
+     ]
+    }
+   ],
+   "nota": -10000
+  }
+ ],
+ "sonarr": [
+  {
+   "name": "Cam/Bootleg",
+   "includeCustomFormatWhenRenaming": false,
+   "specifications": [
+    {
+     "name": "CAM",
+     "implementation": "ReleaseTitleSpecification",
+     "negate": false,
+     "required": false,
+     "fields": [
+      {
+       "name": "value",
+       "value": "\\bHDCAM\\b|\\bCAM-?Rip\\b|(?<=(?:19|20)\\d\\d.*)\\b(?:HD-?)?CAM\\b"
+      }
+     ]
+    },
+    {
+     "name": "TELESYNC",
+     "implementation": "ReleaseTitleSpecification",
+     "negate": false,
+     "required": false,
+     "fields": [
+      {
+       "name": "value",
+       "value": "\\b(?:HD-?)?TS\\b|\\bTELESYNC\\b|\\bP(?:re)?DVD\\b"
+      }
+     ]
+    },
+    {
+     "name": "TELECINE",
+     "implementation": "ReleaseTitleSpecification",
+     "negate": false,
+     "required": false,
+     "fields": [
+      {
+       "name": "value",
+       "value": "\\b(?:HD-?)?TC\\b|\\bTELECINE\\b"
+      }
+     ]
+    },
+    {
+     "name": "SCREENER",
+     "implementation": "ReleaseTitleSpecification",
+     "negate": false,
+     "required": false,
+     "fields": [
+      {
+       "name": "value",
+       "value": "\\bDVD-?SCR(?:EENER)?\\b|\\bBD-?SCR\\b|\\bSCR\\b"
+      }
+     ]
+    },
+    {
+     "name": "R5/R6",
+     "implementation": "ReleaseTitleSpecification",
+     "negate": false,
+     "required": false,
+     "fields": [
+      {
+       "name": "value",
+       "value": "\\bR[56]\\b"
+      }
+     ]
+    },
+    {
+     "name": "WORKPRINT",
+     "implementation": "ReleaseTitleSpecification",
+     "negate": false,
+     "required": false,
+     "fields": [
+      {
+       "name": "value",
+       "value": "\\bWORKPRINT\\b|\\bWP\\b"
+      }
+     ]
+    }
+   ],
+   "nota": -10000
+  },
+  {
+   "name": "Áudio PT-BR",
+   "includeCustomFormatWhenRenaming": false,
+   "specifications": [
+    {
+     "name": "Marcador PT/DUAL",
+     "implementation": "ReleaseTitleSpecification",
+     "negate": false,
+     "required": true,
+     "fields": [
+      {
+       "name": "value",
+       "value": "(?i)([.\\- ]POR[.\\- ]|[.\\- ]PT[-.]?BR[.\\- ]|PORTUGUESE|DUAL[.\\-_ ]?AUDIO|DUAL[.\\-_ ]?(?:POR|PT)|MULTI[.\\-_ ]?(?:POR|PT)|DUBLADO)"
+      }
+     ]
+    }
+   ],
+   "nota": 5
+  },
+  {
+   "name": "Legenda PT-BR",
+   "includeCustomFormatWhenRenaming": false,
+   "specifications": [
+    {
+     "name": "Marcador Legenda PT",
+     "implementation": "ReleaseTitleSpecification",
+     "negate": false,
+     "required": true,
+     "fields": [
+      {
+       "name": "value",
+       "value": "(?i)(LEG[.\\-_ ]?PT|SUB[.\\-_ ]?PT|LEGENDAS?[.\\-_ ]?PT|PORTUGUESE[.\\-_ ]?SUB|SUBS?[.\\-_ ]?POR)"
+      }
+     ]
+    }
+   ],
+   "nota": 2
+  },
+  {
+   "name": "Dublado Sem Original",
+   "includeCustomFormatWhenRenaming": false,
+   "specifications": [
+    {
+     "name": "Tem DUB",
+     "implementation": "ReleaseTitleSpecification",
+     "negate": false,
+     "required": true,
+     "fields": [
+      {
+       "name": "value",
+       "value": "(?i)(DUBLADO|[.\\-_ ]DUB[.\\-_ ])"
+      }
+     ]
+    },
+    {
+     "name": "Sem DUAL/MULTI/ORIGINAL",
+     "implementation": "ReleaseTitleSpecification",
+     "negate": true,
+     "required": true,
+     "fields": [
+      {
+       "name": "value",
+       "value": "(?i)(DUAL|MULTI|ORIGINAL)"
+      }
+     ]
+    }
+   ],
+   "nota": -10
+  },
+  {
+   "name": "Dub estrangeira (não PT-BR)",
+   "includeCustomFormatWhenRenaming": false,
+   "specifications": [
+    {
+     "name": "Além do original",
+     "implementation": "LanguageSpecification",
+     "negate": false,
+     "required": true,
+     "fields": [
+      {
+       "name": "value",
+       "value": -2
+      },
+      {
+       "name": "exceptLanguage",
+       "value": true
+      }
+     ]
+    },
+    {
+     "name": "Além do inglês",
+     "implementation": "LanguageSpecification",
+     "negate": false,
+     "required": true,
+     "fields": [
+      {
+       "name": "value",
+       "value": 1
+      },
+      {
+       "name": "exceptLanguage",
+       "value": true
+      }
+     ]
+    },
+    {
+     "name": "Sem PT-BR",
+     "implementation": "LanguageSpecification",
+     "negate": true,
+     "required": true,
+     "fields": [
+      {
+       "name": "value",
+       "value": 33
+      },
+      {
+       "name": "exceptLanguage",
+       "value": false
+      }
+     ]
+    },
+    {
+     "name": "Sem PT",
+     "implementation": "LanguageSpecification",
+     "negate": true,
+     "required": true,
+     "fields": [
+      {
+       "name": "value",
+       "value": 18
+      },
+      {
+       "name": "exceptLanguage",
+       "value": false
+      }
+     ]
+    },
+    {
+     "name": "Sem marcador PT",
+     "implementation": "ReleaseTitleSpecification",
+     "negate": true,
+     "required": true,
+     "fields": [
+      {
+       "name": "value",
+       "value": "(?i)\\b(POR|PT|PT[-. ]?BR|PORTUGUESE|PORTUGU[EÊ]S|DUBLADO|NACIONAL)\\b"
+      }
+     ]
+    },
+    {
+     "name": "Idioma conhecido",
+     "implementation": "LanguageSpecification",
+     "negate": true,
+     "required": true,
+     "fields": [
+      {
+       "name": "value",
+       "value": 0
+      },
+      {
+       "name": "exceptLanguage",
+       "value": false
+      }
+     ]
+    }
+   ],
+   "nota": -10000
+  },
+  {
+   "name": "Dual/Multi sem PT-BR",
+   "includeCustomFormatWhenRenaming": false,
+   "specifications": [
+    {
+     "name": "Marcador dual/multi",
+     "implementation": "ReleaseTitleSpecification",
+     "negate": false,
+     "required": true,
+     "fields": [
+      {
+       "name": "value",
+       "value": "(?i)\\b(DUAL|MULTI)\\b(?![-_. ]?SUBS?\\b)"
+      }
+     ]
+    },
+    {
+     "name": "Sem PT-BR",
+     "implementation": "LanguageSpecification",
+     "negate": true,
+     "required": true,
+     "fields": [
+      {
+       "name": "value",
+       "value": 33
+      },
+      {
+       "name": "exceptLanguage",
+       "value": false
+      }
+     ]
+    },
+    {
+     "name": "Sem PT",
+     "implementation": "LanguageSpecification",
+     "negate": true,
+     "required": true,
+     "fields": [
+      {
+       "name": "value",
+       "value": 18
+      },
+      {
+       "name": "exceptLanguage",
+       "value": false
+      }
+     ]
+    },
+    {
+     "name": "Sem marcador PT",
+     "implementation": "ReleaseTitleSpecification",
+     "negate": true,
+     "required": true,
+     "fields": [
+      {
+       "name": "value",
+       "value": "(?i)\\b(POR|PT|PT[-. ]?BR|PORTUGUESE|PORTUGU[EÊ]S|DUBLADO|NACIONAL)\\b"
+      }
+     ]
+    }
+   ],
+   "nota": -10000
+  }
+ ]
+}

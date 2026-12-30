@@ -1,3 +1,4 @@
+# Ajuste o WorkingDirectory se o repositório estiver em outra pasta.
 # Copiar para ~/.config/systemd/user/ e ativar com: systemctl --user enable --now livros-revisao
 [Unit]
 Description=Revisão automática de livros (Calibre-Web + Codex)
@@ -5,8 +6,8 @@ After=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=/home/usuario/workspace/Media_Server
-Environment=PATH=/home/usuario/.local/bin:/usr/local/bin:/usr/bin:/bin
+WorkingDirectory=%h/homelab-stack
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 ExecStart=/usr/bin/python3 livros/auto.py servico
 Restart=on-failure

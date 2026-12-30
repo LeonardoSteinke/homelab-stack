@@ -5,19 +5,13 @@
 # ─── Configurações dos serviços (API keys, bancos, certificados, tokens) ──────
 # Ignora TUDO em config/ por padrão (segredos, bancos, TLS, tokens)...
 config/*
-# ...exceto os dois templates do homelab que NÃO têm segredo e definem o acesso
-# por nome (.lab): as rotas do reverse proxy e o wildcard DNS do Pi-hole.
+# ...exceto as rotas .lab do reverse proxy, iguais para todo mundo. As rotas dos
+# seus projetos (projects.conf) e o DNS do Pi-hole têm endereços seus: ficam locais.
 !config/nginx-proxy
 config/nginx-proxy/*
 !config/nginx-proxy/conf.d
 config/nginx-proxy/conf.d/*
 !config/nginx-proxy/conf.d/default.conf
-!config/nginx-proxy/conf.d/projects.conf
-!config/pihole
-config/pihole/*
-!config/pihole/etc-dnsmasq.d
-config/pihole/etc-dnsmasq.d/*
-!config/pihole/etc-dnsmasq.d/02-lab.conf
 
 # ─── Dados de mídia e downloads (dezenas de GB) ──────────────────────────────
 media/
@@ -35,10 +29,13 @@ __pycache__/
 projects/*/
 !projects/_template/
 !projects/README.md
+projects/projetos.json
+livros/PENDENCIAS.md
 
 # ─── Diversos ────────────────────────────────────────────────────────────────
 # Segredos gerados localmente para observabilidade
 observability/secrets/
+observability/prometheus/alvos/
 
 *.log
 *.bak
@@ -46,6 +43,4 @@ observability/secrets/
 
 # Config local do Claude Code (pessoal, por máquina)
 .claude/settings.local.json
-
-# DNS de runtime: atualiza o endereço LAN conforme a rota Ethernet/Wi-Fi.
-config/pihole/etc-dnsmasq.d/99-runtime-lan.conf
+CLAUDE.local.md

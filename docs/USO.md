@@ -180,7 +180,7 @@ Para resetar senha: pare o container, delete `config/qbittorrent/qBittorrent/qBi
 
 ## Jellyfin — Media server principal
 
-**Acesso remoto (só via Tailscale):** http://jellyfin.lab ou http://100.64.0.10:8096
+**Acesso remoto (só via Tailscale):** http://jellyfin.lab ou http://IP_DO_TAILSCALE:8096
 **Link LAN:** http://IP_DO_SERVIDOR:8096
 
 **Bibliotecas:**

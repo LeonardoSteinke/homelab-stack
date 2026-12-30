@@ -44,7 +44,7 @@ EOF
 
 systemctl --user daemon-reload
 systemctl --user enable telegram-bot
-loginctl enable-linger "$USER"
+loginctl enable-linger "$USER" 2>/dev/null || sudo loginctl enable-linger "$USER"
 
 echo ""
 echo "✓ Instalação concluída!"

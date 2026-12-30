@@ -25,6 +25,7 @@ services:
   flaresolverr:
     image: ghcr.io/flaresolverr/flaresolverr:latest
     container_name: flaresolverr
+    profiles: ["flaresolverr"]
     environment:
       - LOG_LEVEL=info
       - TZ=${TZ}
@@ -143,15 +144,15 @@ services:
     container_name: jellyfin
     user: "${PUID}:${PGID}"
     group_add:
-      - "44"    # video — acesso ao /dev/dri/card*
-      - "992"   # render — acesso ao /dev/dri/renderD*
+      - "${VIDEO_GID:-44}"    # video — acesso ao /dev/dri/card*
+      - "${RENDER_GID:-992}"   # render — acesso ao /dev/dri/renderD*
     environment:
       - TZ=${TZ}
     volumes:
       - ./config/jellyfin:/config
       - ./media:/media
     devices:
-      - /dev/dri:/dev/dri   # Intel VAAPI / QSV hardware transcoding
+      - ${DRI_DEVICE:-/dev/dri}:/dev/dri   # Intel VAAPI / QSV hardware transcoding
     tmpfs:
       - /cache
     ports:
@@ -169,6 +170,7 @@ services:
   nginx-proxy:
     image: nginx:alpine
     container_name: nginx-proxy
+    profiles: ["rede"]
     volumes:
       - ./config/nginx-proxy/conf.d:/etc/nginx/conf.d:ro
       - ./config/nginx-proxy/ssl:/etc/nginx/ssl:ro
@@ -193,7 +195,7 @@ services:
     volumes:
       - postgres_lab_data:/var/lib/postgresql/data
     ports:
-      - "${TAILSCALE_IP}:5432:5432"
+      - "${TAILSCALE_IP:-127.0.0.1}:5432:5432"
     networks:
       - media_net
     restart: "no"
@@ -208,6 +210,7 @@ services:
   pihole:
     image: pihole/pihole:latest
     container_name: pihole
+    profiles: ["rede"]
     environment:
       - TZ=${TZ}
       - WEBPASSWORD=${PIHOLE_PASSWORD}
@@ -235,6 +238,7 @@ services:
     # em config/homarr/{configs,data,icons} só como referência/rollback.
     image: ghcr.io/homarr-labs/homarr:v2
     container_name: homarr
+    profiles: ["homarr"]
     environment:
       # Está em 2 redes Docker; sem isto o Next.js liga só num IP e o nginx-proxy
       # (que conecta pela outra rede) toma 502. 0.0.0.0 = escuta em todas.
@@ -269,6 +273,7 @@ services:
   portainer:
     image: portainer/portainer-ce:latest
     container_name: portainer
+    profiles: ["portainer"]
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./config/portainer:/data

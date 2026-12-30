@@ -34,10 +34,19 @@ bash setup.sh                     # provisioning inicial
 
 ## .env — variáveis-chave
 
-`PUID`/`PGID`, `TZ=America/Sao_Paulo`, `LOCAL_IP`/`SERVER_IP` (IP LAN atual, mantido pelo timer), `TAILSCALE_IP=100.64.0.10`.
+`PUID`/`PGID`, `TZ=America/Sao_Paulo`, `LOCAL_IP`/`SERVER_IP` (IP LAN atual, mantido pelo timer), `TAILSCALE_IP`, `LAN_DOMAINS`/`LAN_DOMAINS_PUBLIC` (domínios próprios no DNS da casa).
+Instalação: `COMPOSE_PROFILES` e `OPCIONAIS` (serviços escolhidos), `DRI_DEVICE`/`VIDEO_GID`/`RENDER_GID` (GPU), `QBITTORRENT_*`, `OPENSUBTITLES_*`.
 Segredos: `PIHOLE_PASSWORD`, `CLOUDFLARE_TUNNEL_TOKEN`, `HOMARR_SECRET_KEY`.
 Bot: `TELEGRAM_TOKEN`, um `TELEGRAM_USER_ID`, `WHISPER_MODEL`.
 APIs opcionais: `JELLYFIN_API_KEY`, `BAZARR_API_KEY`.
+
+## Instalador
+
+`setup.sh` pergunta os opcionais, grava `.env` e chama `instalador/provisionar.py`, que liga Prowlarr, Radarr, Sonarr, Bazarr e qBittorrent pelas APIs. Os dois podem ser repetidos: só acrescentam o que falta. Opcionais são perfis do Compose (`rede`, `homarr`, `portainer`, `flaresolverr`, `observability`, `cloudflare`), ativados por `COMPOSE_PROFILES`; passar `--profile` na linha de comando ignora essa variável.
+
+## O que é local
+
+Fora do git, por ter endereços próprios: `.env`, `config/nginx-proxy/conf.d/projects.conf`, `config/pihole/`, `projects/projetos.json` (projetos no Marvin), `observability/prometheus/alvos/` e `CLAUDE.local.md`. Todos entram no `backup.sh`. **Nunca escrever IP, domínio ou nome próprio em arquivo versionado.**
 
 ## Segredos & git
 
@@ -84,7 +93,7 @@ Busca automática de metadados **desligada**: ela associou *Dom Casmurro* a outr
 
 ## Regras de áudio e legenda (filmes e séries)
 
-**Áudio:** dual audio só se a dublagem for PT-BR. No Sonarr e no Radarr, os custom formats `Dub estrangeira (não PT-BR)` e `Dual/Multi sem PT-BR` valem −10000 em todos os perfis (score mínimo 0). Foram criados pela API, **não** pelo `setup.sh`: numa instalação nova, restaurar do backup ou recriar.
+**Áudio:** dual audio só se a dublagem for PT-BR. No Sonarr e no Radarr, os custom formats `Dub estrangeira (não PT-BR)` e `Dual/Multi sem PT-BR` valem −10000 em todos os perfis (score mínimo 0). Numa instalação nova, o `instalador/provisionar.py` cria todos (regras em `instalador/formatos.json`).
 
 **Legenda, nesta ordem:** (1) embutida em PT-BR → não baixar externa; (2) senão, conferir se a baixada é do episódio certo e está no tempo; (3) sem uma correta, traduzir a inglesa embutida, mantendo-a. O Bazarr já faz o passo 1, mas o 2 é manual: ele aceitou legenda de outro filme e outras com até 48 s de desvio, mesmo com score acima de 93%.
 
@@ -100,9 +109,9 @@ Intel VAAPI/QSV via `/dev/dri`, GIDs `44` (video) e `992` (render). **HEVC encod
 
 ## DNS `.lab` + nginx-proxy
 
-Pi-hole resolve `*.lab` → `100.64.0.10` (Tailscale) via `config/pihole/etc-dnsmasq.d/02-lab.conf`. nginx-proxy roteia por `Host` header para os containers. Para adicionar serviço: novo bloco `server` em `config/nginx-proxy/conf.d/default.conf` + `docker compose restart nginx-proxy`.
+Pi-hole resolve `*.lab` → `TAILSCALE_IP` via `config/pihole/etc-dnsmasq.d/02-lab.conf` (gerado pelo `setup.sh`; sem Tailscale, vale o `LOCAL_IP`, em `99-runtime-lan.conf`). nginx-proxy roteia por `Host` header para os containers. Para adicionar serviço: novo bloco `server` em `config/nginx-proxy/conf.d/default.conf` + `docker compose restart nginx-proxy`.
 
-Projetos públicos (`projects.conf`) usam `real_ip` (IP do visitante vindo do Cloudflare Tunnel) e `$client_proto`; apps Node usam `trust proxy 1`. Modelo de projeto novo em `projects/_template` (Node 24, sem root, `mem_limit`, `.dockerignore`).
+Projetos públicos (`projects.conf`, local e fora do git) usam `real_ip` (IP do visitante vindo do Cloudflare Tunnel) e `$client_proto`; apps Node usam `trust proxy 1`. Modelo de projeto novo em `projects/_template` (Node 24, sem root, `mem_limit`, `.dockerignore`).
 
 **Gotchas:** qBittorrent exige `Host qbittorrent:8080` (não `$host`) — senão 401/CSRF. Homarr (v2, `homarr-labs`, dados em `config/homarr/appdata`) precisa de `HOSTNAME=0.0.0.0` no compose e de `HOMARR_SECRET_KEY` fixa no `.env`; sem navegador, conta admin via `docker exec homarr homarr recreate-admin -u <user>`.
 
@@ -112,7 +121,7 @@ FlareSolverr não publica porta: só o Prowlarr o usa, via `http://flaresolverr:
 
 ## Tailscale
 
-Host: nó `homelab`, IP `100.64.0.10`. Subnet router `192.168.0.0/24`. SSH habilitado. Ethernet `enp3s0f0` (métrica 100, preferida) e Wi-Fi `wlp2s0` (métrica 600, failover); as portas principais não dependem dos IPs DHCP dessas interfaces.
+Host: nó `homelab`, IP em `TAILSCALE_IP`. Subnet router `192.168.0.0/24`. SSH habilitado. Ethernet `enp3s0f0` (métrica 100, preferida) e Wi-Fi `wlp2s0` (métrica 600, failover); as portas principais não dependem dos IPs DHCP dessas interfaces.
 
 ## Bot Telegram (Marvin)
 

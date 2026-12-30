@@ -36,7 +36,7 @@ Unit=media-local-ip.service
 [Install]
 WantedBy=timers.target
 UNIT
-    loginctl enable-linger "$USER"
+    loginctl enable-linger "$USER" 2>/dev/null || sudo loginctl enable-linger "$USER"
     systemctl --user daemon-reload
     systemctl --user enable --now media-local-ip.timer
     echo "Timer media-local-ip.timer instalado e ativo (verificação a cada 30s)."
@@ -48,7 +48,7 @@ case "${1:---apply}" in
         ;;
     --apply|--check)
         [[ -f "$ENV_FILE" ]] || { echo "Arquivo .env não encontrado: $ENV_FILE" >&2; exit 1; }
-        CURRENT_IP="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1; i<=NF; i++) if ($i == "src") {print $(i+1); exit}}')"
+        CURRENT_IP="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1; i<=NF; i++) if ($i == "src" && !v) v=$(i+1)} END {print v}')"
         if [[ ! "$CURRENT_IP" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
             echo "Não consegui detectar um IP IPv4 na rota padrão; vou tentar novamente depois."
             exit 1
@@ -56,9 +56,18 @@ case "${1:---apply}" in
         STORED_IP="$(awk -F= '$1 == "LOCAL_IP" {print substr($0, index($0, "=") + 1); exit}' "$ENV_FILE")"
         STORED_SERVER_IP="$(awk -F= '$1 == "SERVER_IP" {print substr($0, index($0, "=") + 1); exit}' "$ENV_FILE")"
         APPLIED_IP="$(cat "$APPLIED_IP_FILE" 2>/dev/null || true)"
-        KAZARI_DNS_RULE='server=/kazari.seudominio.com.br/#'
+        # Nomes que apontam para esta máquina na rede: .lab (quando não há Tailscale) e LAN_DOMAINS.
+        # LAN_DOMAINS_PUBLIC são subdomínios que continuam no DNS público.
+        ler() { awk -F= -v k="$1" '$1 == k {print substr($0, index($0, "=") + 1); exit}' "$ENV_FILE"; }
+        DNS_RULES=""
+        [[ -n "$(ler TAILSCALE_IP)" ]] || DNS_RULES+="address=/lab/$CURRENT_IP"$'\n'
+        DOMAINS="$(ler LAN_DOMAINS)"; PUBLIC="$(ler LAN_DOMAINS_PUBLIC)"
+        for name in ${DOMAINS//,/ }; do DNS_RULES+="address=/$name/$CURRENT_IP"$'\n'; done
+        for name in ${PUBLIC//,/ }; do DNS_RULES+="server=/$name/#"$'\n'; done
+        HAS_PIHOLE=0
+        if docker container inspect pihole >/dev/null 2>&1; then HAS_PIHOLE=1; fi
         DNS_CHANGED=0
-        if [[ ! -f "$DNS_FILE" ]] || ! grep -qxF "address=/seudominio.com.br/$CURRENT_IP" "$DNS_FILE" || ! grep -qxF "$KAZARI_DNS_RULE" "$DNS_FILE"; then
+        if [[ "$HAS_PIHOLE" == 1 && "$(cat "$DNS_FILE" 2>/dev/null)" != "${DNS_RULES%$'\n'}" ]]; then
             DNS_CHANGED=1
         fi
         ENV_CHANGED=0
@@ -81,7 +90,7 @@ case "${1:---apply}" in
             exit 0
         fi
         if [[ "$DNS_CHANGED" == 1 ]]; then
-            printf 'address=/seudominio.com.br/%s\n%s\n' "$CURRENT_IP" "$KAZARI_DNS_RULE" > "$DNS_FILE"
+            printf '%s' "$DNS_RULES" > "$DNS_FILE"
         fi
         python3 - "$ENV_FILE" "$CURRENT_IP" <<'PYTHON_ENV'
 import os, stat, sys, tempfile
@@ -111,7 +120,7 @@ finally:
     if os.path.exists(temporary):
         os.unlink(temporary)
 PYTHON_ENV
-        if [[ "$DNS_CHANGED" == 1 || "$RECONCILE" == 1 ]]; then
+        if [[ "$HAS_PIHOLE" == 1 && ( "$DNS_CHANGED" == 1 || "$RECONCILE" == 1 ) ]]; then
             docker compose -f "$WORKSPACE/docker-compose.yml" up -d pihole
             docker compose -f "$WORKSPACE/docker-compose.yml" restart pihole
         fi

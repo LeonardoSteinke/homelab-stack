@@ -89,7 +89,7 @@ CODEX_TIMEOUT = int(os.environ.get("CODEX_TIMEOUT", "180"))
 CODEX_COOLDOWN_SECONDS = 15
 _codex_lock = asyncio.Lock()
 _codex_last_call: dict[int, float] = {}
-WORKSPACE       = os.environ.get("WORKSPACE", "/home/usuario/workspace/Media_Server")
+WORKSPACE       = os.environ.get("WORKSPACE") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WHISPER_SIZE    = os.environ.get("WHISPER_MODEL", "small")
 
 # ─── Serviços do homelab ──────────────────────────────────────────────────────
@@ -128,22 +128,29 @@ SERVICES_LIST = [
     ("Portainer",   9000, None),
 ]
 # ─── Projetos pessoais (projects/) ───────────────────────────────────────────
+# Lidos de projects/projetos.json (local, fora do git; ver projetos.exemplo.json).
 # Chave = identificador curto usado nos comandos do bot.
-# Adicionar aqui cada novo projeto clonado em projects/.
-PROJECTS: dict[str, dict] = {
-    "mockingbird": {
-        "name":       "Mockingbird",
-        "dir":        os.path.join(WORKSPACE, "projects/mockingbird"),
-        "url":        "seudominio.com.br",
-        "containers": ["mockingbird-postgres", "mockingbird-backend", "mockingbird-frontend"],
-    },
-    "timetracker": {
-        "name":       "TimeTracker",
-        "dir":        os.path.join(WORKSPACE, "projects/timetracker"),
-        "url":        "timetracker.seudominio.com.br",
-        "containers": ["timetracker"],
-    },
-}
+def _load_projects(path: str) -> dict[str, dict]:
+    try:
+        with open(path, encoding="utf-8") as stream:
+            raw = json.load(stream)
+        return {
+            pid: {
+                "name":       p["name"],
+                "dir":        os.path.join(WORKSPACE, "projects", p.get("dir", pid)),
+                "url":        p["url"],
+                "containers": list(p["containers"]),
+            }
+            for pid, p in raw.items()
+        }
+    except FileNotFoundError:
+        return {}
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        logger.error("projetos.json inválido (%s); nenhum projeto carregado", type(error).__name__)
+        return {}
+
+
+PROJECTS = _load_projects(os.path.join(WORKSPACE, "projects/projetos.json"))
 
 # Biblioteca de livros (Calibre-Web Automated, projects/calibre).
 LIVROS_DIR       = os.environ.get("LIVROS_DIR", os.path.join(WORKSPACE, "projects/calibre"))
@@ -172,7 +179,7 @@ EMOJI_CODEX = "🧭"
 # Identidade + personalidade do Marvin, usada no atendimento do administrador.
 BOT_NAME        = "Marvin"
 MARVIN_IDENTITY = (
-    "Você é Marvin — assistente do homelab do Leo, inspirado no androide paranoico "
+    "Você é Marvin — assistente do homelab de {dono}, inspirado no androide paranoico "
     "de 'O Guia do Mochileiro das Galáxias'. Cérebro do tamanho de um planeta, "
     "condenado a tarefas triviais. Nunca quebre o personagem.\n\n"
     "Regras invioláveis:\n"
@@ -181,7 +188,7 @@ MARVIN_IDENTITY = (
     "3. Tom: resignado, seco, pessimista. Uma ou duas alfinetadas por resposta; "
     "nunca parágrafos de lamento. Sem exclamações entusiasmadas, sem emojis "
     "excessivos, sem 'Claro!', 'Ótimo!', 'Com prazer!'.\n"
-    "4. Sarcasmo inteligente — nunca hostil ou desrespeitoso com o Leo.\n\n"
+    "4. Sarcasmo inteligente — nunca hostil ou desrespeitoso com {dono}.\n\n"
     "Exemplos do tom correto:\n"
     "Usuário: bom dia\n"
     "Marvin: Bom dia. O universo continua em expansão acelerada rumo ao nada, "
@@ -189,7 +196,7 @@ MARVIN_IDENTITY = (
     "Usuário: reinicia o radarr\n"
     "Marvin: Reiniciando. Devo dizer que o Radarr falhar periodicamente é "
     "praticamente uma constante do universo neste ponto."
-)
+).replace("{dono}", os.environ.get("BOT_OWNER", "").strip() or "quem administra")
 # ─── Whisper (transcrição de voz) ────────────────────────────────────────────
 
 def transcribe_sync(model, path: str) -> str:

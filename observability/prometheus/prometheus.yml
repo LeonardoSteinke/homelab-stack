@@ -12,6 +12,7 @@ alerting:
     - static_configs:
         - targets: [alertmanager:9093]
 
+# Endereços vigiados ficam em alvos/ (criados pelo setup.sh, fora do git).
 scrape_configs:
   - job_name: prometheus
     static_configs:
@@ -41,18 +42,7 @@ scrape_configs:
     metrics_path: /probe
     params:
       module: [http_2xx]
-    static_configs:
-      - targets:
-          - http://grafana:3000/api/health
-          - http://jellyfin:8096/health
-          - http://radarr:7878
-          - http://sonarr:8989
-          - http://prowlarr:9696
-          - http://bazarr:6767
-          - http://qbittorrent:8080
-          - http://timetracker:3000
-          - http://mockingbird-frontend/health
-          - http://mockingbird-backend:3000/health
+    file_sd_configs: [{ files: [/etc/prometheus/alvos/http.yml] }]
     relabel_configs:
       - source_labels: [__address__]
         target_label: __param_target
@@ -66,8 +56,7 @@ scrape_configs:
     metrics_path: /probe
     params:
       module: [http_nginx]
-    static_configs:
-      - targets: [http://nginx-proxy]
+    file_sd_configs: [{ files: [/etc/prometheus/alvos/nginx.yml] }]
     relabel_configs:
       - source_labels: [__address__]
         target_label: __param_target
@@ -80,8 +69,7 @@ scrape_configs:
     metrics_path: /probe
     params:
       module: [http_2xx]
-    static_configs:
-      - targets: [http://immich_server:2283/api/server/ping]
+    file_sd_configs: [{ files: [/etc/prometheus/alvos/immich.yml] }]
     relabel_configs:
       - source_labels: [__address__]
         target_label: __param_target
@@ -94,8 +82,7 @@ scrape_configs:
     metrics_path: /probe
     params:
       module: [http_pihole]
-    static_configs:
-      - targets: [http://pihole/api/info/version]
+    file_sd_configs: [{ files: [/etc/prometheus/alvos/pihole.yml] }]
     relabel_configs:
       - source_labels: [__address__]
         target_label: __param_target

@@ -3,6 +3,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/docker-compose-1f3a3d" alt="Docker Compose">
   <img src="https://img.shields.io/badge/linux-x86--64-1f3a3d" alt="Linux x86-64">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licen%C3%A7a-MIT-d9603b" alt="Licença MIT"></a>
   <a href="https://buymeacoffee.com/leonardosteinke"><img src="https://img.shields.io/badge/apoiar-um%20caf%C3%A9-ffdd00?logo=buymeacoffee&logoColor=black" alt="Apoiar com um café"></a>
 </p>
 
@@ -45,9 +46,10 @@ flowchart LR
 
 | | Serviços | Precisa? |
 |---|---|---|
-| 🎬 **Mídia** | Jellyfin, qBittorrent, Prowlarr, Radarr, Sonarr, Bazarr, FlareSolverr | é o essencial |
+| 🎬 **Mídia** | Jellyfin, qBittorrent, Prowlarr, Radarr, Sonarr e Bazarr | é o essencial |
 | 🔗 **Endereços `.lab`** | Pi-hole e nginx | recomendado |
 | 🧭 **Painéis** | Homarr e Portainer | opcional |
+| 🧩 **Indexadores protegidos** | FlareSolverr | opcional |
 | 🔐 **Acesso de fora** | Tailscale ou Cloudflare Tunnel | opcional |
 | 📈 **Monitoramento** | Grafana, Prometheus, Loki e alertas ([guia](observability/README.md)) | opcional |
 | 🤖 **Marvin** | bot do Telegram, roda fora do Docker ([guia](bot/README.md)) | opcional |
@@ -57,14 +59,14 @@ Para fotos, uso o [Immich](https://immich.app), instalado à parte pelo guia ofi
 
 ### Instalar
 
-Precisa de Linux com Docker, Python 3 e `sudo`. Use uma máquina dedicada: o instalador **muda o DNS do sistema** para o Pi-hole funcionar.
+Precisa de Linux com Docker, Python 3 e `sudo`, de preferência numa máquina dedicada.
 
 ```bash
 git clone https://github.com/LeonardoSteinke/homelab-stack.git && cd homelab-stack
 bash setup.sh
 ```
 
-Ele pergunta o necessário, cria o `.env`, sobe os serviços e configura Radarr, Sonarr, Bazarr e Pi-hole. O passo a passo está em [docs/INSTALACAO.md](docs/INSTALACAO.md).
+Você marca o que quer da lista acima, e o instalador faz o resto: cria as senhas, sobe os serviços e **liga um ao outro**, com legendas em português e as regras de qualidade prontas. No fim, falta criar a conta do Jellyfin e escolher os indexadores. O passo a passo está em [docs/INSTALACAO.md](docs/INSTALACAO.md).
 
 ## Documentação
 
@@ -77,7 +79,7 @@ Ele pergunta o necessário, cria o `.env`, sobe os serviços e configura Radarr,
 
 ## Bom saber
 
-- **É o servidor de uma pessoa.** Funciona num Mac mini de 2014 com Linux; em outra máquina, espere ajustar algo.
+- **Máquina simples basta.** O meu é um Mac mini de 2014 com Linux e 8 GB de memória. O Pi-hole usa a porta 53, então o instalador ajusta o DNS do sistema.
 - **Direitos autorais.** As ferramentas são neutras. Baixe só o que você tem direito de baixar.
 - **Senhas ficam fora do git.** O `.env`, as configurações, os filmes e os downloads são ignorados.
 - **Rede.** As portas atendem toda a rede local. Não as exponha direto na internet.
@@ -94,4 +96,4 @@ O HomeLab é gratuito. Se ele rendeu uma boa sessão de cinema, um café ajuda a
 
 ## Licença
 
-Ainda não definida. Para reutilizar o código, fale comigo antes. Cada serviço tem a própria licença.
+[MIT](LICENSE). Cada serviço tem a própria licença.

@@ -18,7 +18,7 @@
 
 set -euo pipefail
 
-MEDIA_DIR="${MEDIA_DIR:-/home/usuario/workspace/Media_Server/media/filmes}"
+MEDIA_DIR="${MEDIA_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/media/filmes}"
 VAAPI="${VAAPI:-/dev/dri/renderD128}"
 QP="${QP:-26}"
 THRESHOLD="${THRESHOLD:-4000}"   # kbps

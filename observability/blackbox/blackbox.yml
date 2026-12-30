@@ -16,7 +16,7 @@ modules:
       valid_status_codes: [200, 301, 302, 307]
       preferred_ip_protocol: ip4
       headers:
-        Host: home.lab
+        Host: sonda.lab   # nome desconhecido: testa só o nginx
   http_pihole:
     prober: http
     timeout: 10s
