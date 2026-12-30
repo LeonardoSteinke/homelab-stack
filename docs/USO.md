@@ -32,7 +32,7 @@ Tailscale, na LAN, use o IP direto com a porta.
 > Como os `.lab` funcionam: o Pi-hole resolve `*.lab` → IP Tailscale do servidor e
 > o nginx-proxy roteia por nome. Detalhes em `CLAUDE.md` → "Local domain names".
 > Se você tiver o Cloudflare Tunnel configurado, há também acesso por domínio
-> público (veja `SETUP_GUIDE.md` → Fase 7a).
+> público (veja [`INSTALACAO.md`](INSTALACAO.md) → Cloudflare Tunnel).
 
 ---
 
@@ -224,7 +224,7 @@ docker compose logs -f immich-server           # logs
 - **Ligar e desligar:** `/livros on`, `/livros off` e `/livros status` no Marvin.
 - **Livro corrigido:** a cópia que já está no Kindle não se atualiza; excluir de lá e enviar de novo.
 
-Guia completo (estrutura, configuração, backup e problemas comuns): [`livros/README.md`](livros/README.md).
+Guia completo (estrutura, configuração, backup e problemas comuns): [`livros/README.md`](../livros/README.md).
 
 ---
 

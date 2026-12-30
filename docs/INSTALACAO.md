@@ -1,4 +1,4 @@
-# Media Server — Guia de Instalação
+# Instalar o HomeLab
 
 Stack self-hosted de streaming, downloads automatizados, legendas e armazenamento pessoal, rodando em Linux com Docker Compose.
 
@@ -12,7 +12,6 @@ Stack self-hosted de streaming, downloads automatizados, legendas e armazenament
 | Bazarr | Legendas automáticas pt-BR | 6767 |
 | qBittorrent | Cliente de download | 8080 |
 | Jellyfin | Media server principal | 8096 |
-| Nextcloud | Drive self-hosted | 8181 |
 | Homarr | Dashboard (atalhos pros serviços) | 7575 |
 | Pi-hole | DNS + bloqueio de anúncios + resolver `.lab` | 8053 (web), 53 (DNS) |
 | Portainer | Gerência de containers | 9000 |
@@ -43,8 +42,8 @@ python3 --version
 ### 1. Clonar o repositório
 
 ```bash
-git clone <repo-url> ~/Media_Server
-cd ~/Media_Server
+git clone https://github.com/LeonardoSteinke/homelab-stack.git ~/HomeLab
+cd ~/HomeLab
 ```
 
 ### 2. Rodar o setup
@@ -81,11 +80,7 @@ Expõe os serviços via domínio público sem abrir portas no roteador.
 
 **Quando o script pausar:**
 
-1. O terminal vai exibir uma URL como:
-   ```
-   https://login.tailscale.com/a/XXXXXXXX
-   ```
-   *(Para Cloudflare: `https://dash.cloudflare.com/...`)*
+1. O terminal vai exibir uma URL como `https://dash.cloudflare.com/...`
 
 2. Abra o link no navegador
 3. Selecione seu domínio na lista
@@ -93,9 +88,8 @@ Expõe os serviços via domínio público sem abrir portas no roteador.
 5. Volte ao terminal e pressione Enter
 
 O script cria o tunnel, gera o `config.yml` e os registros DNS automaticamente para:
+- `home.seu-dominio.com.br`
 - `jellyfin.seu-dominio.com.br`
-- `nextcloud.seu-dominio.com.br`
-- `status.seu-dominio.com.br`
 
 ---
 
@@ -116,8 +110,10 @@ Setup atual (subir/reconfigurar manualmente, se preciso):
 ```bash
 sudo tailscale up --advertise-routes=192.168.0.0/24 --ssh
 ```
-Isso liga o **Tailscale SSH** e anuncia a LAN como subnet router. Requer IP
+Troque a faixa pela da sua rede. Isso liga o **Tailscale SSH** e anuncia a LAN como subnet router. Requer IP
 forwarding (persistido em `/etc/sysctl.d/99-tailscale.conf`).
+
+**Aponte os nomes `.lab` para o seu servidor.** Descubra o IP com `tailscale ip -4`, troque o que está em `config/pihole/etc-dnsmasq.d/02-lab.conf` e em `TAILSCALE_IP` no `.env`, e rode `docker compose restart pihole`.
 
 **1 passo no painel Tailscale para os nomes `.lab` funcionarem (split DNS):**
 
@@ -133,7 +129,7 @@ settings** só é necessária para alcançar *outros* aparelhos da LAN.)
 
 Com Tailscale ligado em qualquer dispositivo, os serviços abrem por nome:
 `http://home.lab` (dashboard), `http://jellyfin.lab`, `http://radarr.lab`, etc.
-Detalhes em `CLAUDE.md` → seção "Local domain names (.lab)".
+Detalhes em [`CLAUDE.md`](../CLAUDE.md) → seção "DNS `.lab` + nginx-proxy".
 
 ---
 
@@ -149,7 +145,7 @@ journalctl --user -u telegram-bot -f
 ```
 
 Pré-requisitos no `.env`: `TELEGRAM_TOKEN`, um único `TELEGRAM_USER_ID` e opcionalmente `WHISPER_MODEL`. Requer Codex CLI autenticado no usuário do serviço. Documentação completa de operação e manutenção:
-**`bot/README.md`** e a seção "Telegram bot (Marvin)" do `CLAUDE.md`.
+**[`bot/README.md`](../bot/README.md)** e a seção "Bot Telegram (Marvin)" do [`CLAUDE.md`](../CLAUDE.md).
 
 ---
 
@@ -175,7 +171,7 @@ python3 -c "import xml.etree.ElementTree as ET; print(ET.parse('./config/prowlar
 
 ## Certificado SSL no iOS/macOS
 
-Para acessar o Nextcloud via HTTPS local sem aviso de certificado:
+Para abrir os serviços por HTTPS local sem aviso de certificado:
 
 1. Acesse `http://<SERVER_IP>/ssl/cert.pem` no Safari do iPhone
 2. Vá em **Ajustes → Perfil Baixado → Instalar**
@@ -186,8 +182,8 @@ Para acessar o Nextcloud via HTTPS local sem aviso de certificado:
 ## Reinstalação em novo servidor
 
 ```bash
-git clone <repo-url> ~/Media_Server
-cd ~/Media_Server
+git clone https://github.com/LeonardoSteinke/homelab-stack.git ~/HomeLab
+cd ~/HomeLab
 cp .env.example .env
 # Preencher .env com as senhas (ou guardar o .env do servidor anterior de forma segura)
 bash setup.sh

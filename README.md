@@ -1,184 +1,97 @@
-# 🏠 HomeLab
-
-> Stack self-hosted de **streaming de mídia, downloads automatizados, legendas e
-> armazenamento pessoal** — orquestrada com Docker Compose, com um **assistente de
-> Telegram (Marvin)** e acesso remoto por **Tailscale**.
-
-Você adiciona um filme ou série; o resto acontece sozinho: o sistema encontra,
-baixa, organiza, busca legenda em pt-BR e disponibiliza pra assistir — em casa ou
-de qualquer lugar, sem abrir portas no roteador.
+<p align="center"><img src="assets/logo.svg" alt="HomeLab: filmes, séries, fotos e livros na sua casa" width="640"></p>
 
 <p align="center">
-  <img alt="Docker" src="https://img.shields.io/badge/Docker_Compose-2496ED?logo=docker&logoColor=white">
-  <img alt="Linux" src="https://img.shields.io/badge/Linux-FCC624?logo=linux&logoColor=black">
-  <img alt="Tailscale" src="https://img.shields.io/badge/Tailscale-VPN-242424?logo=tailscale&logoColor=white">
-  <img alt="Jellyfin" src="https://img.shields.io/badge/Jellyfin-00A4DC?logo=jellyfin&logoColor=white">
-  <img alt="Telegram Bot" src="https://img.shields.io/badge/Bot-Marvin-26A5E4?logo=telegram&logoColor=white">
+  <img src="https://img.shields.io/badge/docker-compose-1f3a3d" alt="Docker Compose">
+  <img src="https://img.shields.io/badge/linux-x86--64-1f3a3d" alt="Linux x86-64">
+  <a href="https://buymeacoffee.com/leonardosteinke"><img src="https://img.shields.io/badge/apoiar-um%20caf%C3%A9-ffdd00?logo=buymeacoffee&logoColor=black" alt="Apoiar com um café"></a>
 </p>
 
----
+Sabe quando você quer ver um filme e ele não está em nenhum dos serviços que você paga? Aqui você diz o nome e o resto acontece sozinho: o servidor procura, baixa, organiza, busca a legenda em português e põe na TV. Em casa ou fora, sem abrir portas no roteador.
 
-## Homelab v2
+*Self-hosted media stack with Docker Compose: Jellyfin, the *arr apps, Pi-hole, monitoring and a Telegram assistant. Docs are in Portuguese.*
 
-Host atual: **Mac mini 7,1** (Intel Core i5-4260U), Ubuntu 24.04 LTS, x86-64.
-Ethernet é a rota preferida; Wi-Fi fica como alternativa. As portas Docker não
-ficam presas a um IP, e um timer atualiza o registro DNS local quando a
-rota muda.
+## Antes e depois
 
-## ✨ Destaques
+| Acontece | Com o HomeLab |
+|---|---|
+| Baixar, renomear e mover cada episódio. | Adicione a série uma vez; os próximos chegam sozinhos. |
+| Caçar a legenda certa. | O Bazarr baixa em português do Brasil. |
+| `192.168.x.x:7878` | `radarr.lab` |
+| Ver algo de casa durante a viagem. | O Tailscale liga você à rede, sem abrir portas. |
+| O servidor caiu e ninguém viu. | O alerta chega no Telegram. |
 
-- 🎬 **Pipeline completo** — do torrent ao streaming, automático (Prowlarr → *arr → qBittorrent → Jellyfin → Bazarr).
-- 🔗 **Acesso por nome, sem porta** — `http://jellyfin.lab`, `http://radarr.lab`, dashboard em `http://home.lab` (Pi-hole + reverse proxy).
-- 🌐 **Acesso remoto seguro** — Tailscale (VPN), sem abrir portas nem mexer no roteador.
-- 🤖 **Marvin** — assistente no Telegram que responde, transcreve áudio e administra o homelab (usando o Codex CLI com acesso restrito).
-- 🎚️ **Qualidade controlada** — só 720p/1080p, com bloqueio de releases de cinema (CAM/TS/TELECINE…).
-- ⚡ **Transcodificação por hardware** — Intel VAAPI/QSV no Jellyfin.
-- 🔒 **Versionável com segurança** — segredos, mídia e dados ficam fora do git.
+## O que ele faz
 
----
+- **Mídia completa:** da busca à TV, com Prowlarr, Radarr, Sonarr, qBittorrent, Bazarr e Jellyfin.
+- **Qualidade sob controle:** só 720p e 1080p, sem gravação de cinema, com limite de tamanho.
+- **Endereços fáceis:** cada serviço tem um nome `.lab`, e o Pi-hole ainda bloqueia anúncios.
+- **Marvin:** um assistente no Telegram que administra o servidor, responde e transcreve áudio.
+- **Livros:** revisa e envia ao Kindle. A versão para usar sozinha é o [Librimend](https://github.com/LeonardoSteinke/librimend).
+- **Cuida de si:** backup diário, métricas, registros e alertas.
 
-## 🔄 Como funciona
+### O caminho de um filme
 
 ```mermaid
 flowchart LR
-    U([👤 Você]) -->|adiciona título| ARR[Radarr / Sonarr]
-    ARR -->|busca| PROW[Prowlarr<br/>indexadores]
-    PROW -->|envia torrent| QB[qBittorrent]
-    QB -->|download concluído| ARR
-    ARR -->|importa + organiza| MEDIA[(📁 media/)]
-    MEDIA --> JF[Jellyfin]
-    MEDIA --> BZ[Bazarr<br/>legendas pt-BR]
-    JF -->|stream| TV([📺 TV / celular])
-    BZ -.->|.srt| MEDIA
+  A[Você escolhe] --> B[Radarr ou Sonarr]
+  B --> C[Prowlarr procura] --> D[qBittorrent baixa]
+  D --> E[Organiza em media/]
+  E --> F[Bazarr põe a legenda]
+  E --> G[Jellyfin] --> H[TV e celular]
+  F --> G
 ```
 
-Acesso e administração por cima de tudo: **Tailscale** (VPN) + nomes **`.lab`**
-(Pi-hole + nginx-proxy) + o bot **Marvin** no Telegram.
+## Escolha o que usar
 
----
-
-## 📦 Serviços
-
-| Serviço | Função | `.lab` |
+| | Serviços | Precisa? |
 |---|---|---|
-| **Prowlarr** | Gerenciador de indexadores | `prowlarr.lab` |
-| **Radarr** | Automação de filmes | `radarr.lab` |
-| **Sonarr** | Automação de séries | `sonarr.lab` |
-| **Bazarr** | Legendas automáticas (pt-BR) | `bazarr.lab` |
-| **qBittorrent** | Cliente de torrent | `qbit.lab` |
-| **Jellyfin** | Media server (principal) | `jellyfin.lab` |
-| **Homarr** | Dashboard | `home.lab` |
-| **Pi-hole** | DNS + ad-block + resolver `.lab` | `pihole.lab` |
-| **Portainer** | Gerência de containers | — |
-| **nginx-proxy** | Proxy reverso (`.lab`) | — |
-| **cloudflared** | Cloudflare Tunnel opcional (`systemd` no host ou perfil Docker) | — |
-| **Grafana + Prometheus + Loki** | Métricas, logs e alertas | `grafana.lab` |
+| 🎬 **Mídia** | Jellyfin, qBittorrent, Prowlarr, Radarr, Sonarr, Bazarr, FlareSolverr | é o essencial |
+| 🔗 **Endereços `.lab`** | Pi-hole e nginx | recomendado |
+| 🧭 **Painéis** | Homarr e Portainer | opcional |
+| 🔐 **Acesso de fora** | Tailscale ou Cloudflare Tunnel | opcional |
+| 📈 **Monitoramento** | Grafana, Prometheus, Loki e alertas ([guia](observability/README.md)) | opcional |
+| 🤖 **Marvin** | bot do Telegram, roda fora do Docker ([guia](bot/README.md)) | opcional |
+| 📚 **Livros** | Calibre-Web e revisão automática ([guia](livros/README.md)) | opcional |
 
-Com compose próprio em `projects/`: **Immich** (fotos e vídeos, `immich.lab`).
+Para fotos, uso o [Immich](https://immich.app), instalado à parte pelo guia oficial.
 
-Fora do compose, rodando no host: o **bot Marvin** e o **Tailscale**.
+### Instalar
 
-Os alertas de indisponibilidade, CPU, memória, disco, reinícios e atividade web
-suspeita são agrupados pelo Alertmanager e enviados ao chat master do Telegram.
-Veja [`observability/README.md`](observability/README.md).
-
-O container `cloudflared` fica fora da subida padrão para não conflitar com o
-serviço `cloudflared` instalado no host. Para usar a versão Docker, configure
-`CLOUDFLARE_TUNNEL_TOKEN` e execute `docker compose --profile cloudflare up -d cloudflared`.
-
-### Failover Ethernet/Wi-Fi
-
-As portas publicadas pelo Docker usam `0.0.0.0` em IPv4 para atender Ethernet,
-Wi-Fi e Tailscale; não são publicadas em IPv6. O NetworkManager mantém Ethernet
-como rota preferencial e Wi-Fi como alternativa. Um timer confere o IP LAN
-e atualiza o DNS local do Mockingbird a cada 30 segundos, sem recriar a stack.
-Como os serviços ficam acessíveis nas interfaces IPv4 locais, o firewall do
-host/roteador controla o acesso a partir de outras redes.
-
----
-
-## 🚀 Instalação rápida
+Precisa de Linux com Docker, Python 3 e `sudo`. Use uma máquina dedicada: o instalador **muda o DNS do sistema** para o Pi-hole funcionar.
 
 ```bash
-git clone https://github.com/LeonardoSteinke/homelab-stack.git ~/HomeLab
-cd ~/HomeLab
-cp .env.example .env          # preencha as senhas/tokens
-bash setup.sh                 # sobe e provisiona o stack
+git clone https://github.com/LeonardoSteinke/homelab-stack.git && cd homelab-stack
+bash setup.sh
 ```
 
-O `setup.sh` gera o `.env`, cria as pastas, sobe os containers e provisiona
-Radarr/Sonarr (qualidade, root folder, lista), Pi-hole e Bazarr. Passos
-interativos (Cloudflare, Tailscale) são guiados no terminal.
+Ele pergunta o necessário, cria o `.env`, sobe os serviços e configura Radarr, Sonarr, Bazarr e Pi-hole. O passo a passo está em [docs/INSTALACAO.md](docs/INSTALACAO.md).
 
-> **Bot Marvin** (opcional): `cd bot && bash install-host.sh`. Veja
-> [`bot/README.md`](bot/README.md).
+## Documentação
 
-📖 Guia detalhado: **[`SETUP_GUIDE.md`](SETUP_GUIDE.md)**
-
----
-
-## 🌐 Acesso
-
-Com **Tailscale** ligado no dispositivo, tudo abre por nome, em casa ou fora:
-
-| | |
+| Guia | O que tem |
 |---|---|
-| 🧭 Dashboard | **http://home.lab** |
-| 🎬 Filmes/Séries | http://jellyfin.lab · http://radarr.lab · http://sonarr.lab |
-| 📥 Downloads | http://qbit.lab |
-| 📷 Fotos | http://immich.lab |
-| 📚 Livros | http://livros.lab |
+| [Instalação](docs/INSTALACAO.md) | do zero até o primeiro filme, e problemas comuns |
+| [Uso](docs/USO.md) | o dia a dia de cada serviço |
+| [Projetos](projects/README.md) | como publicar seus próprios aplicativos no mesmo servidor |
+| [Manutenção](CLAUDE.md) | referência técnica, detalhes e armadilhas |
 
-Na LAN sem Tailscale, use o IP do servidor com a porta (ex.: `http://<ip>:8096`).
+## Bom saber
 
-📖 Uso no dia a dia: **[`GUIA_UTILIZACAO.md`](GUIA_UTILIZACAO.md)**
+- **É o servidor de uma pessoa.** Funciona num Mac mini de 2014 com Linux; em outra máquina, espere ajustar algo.
+- **Direitos autorais.** As ferramentas são neutras. Baixe só o que você tem direito de baixar.
+- **Senhas ficam fora do git.** O `.env`, as configurações, os filmes e os downloads são ignorados.
+- **Rede.** As portas atendem toda a rede local. Não as exponha direto na internet.
 
----
+## Contribuir
 
-## 🤖 Marvin — o bot do homelab
+Achou um erro? Abra uma issue com o serviço, o que esperava e o trecho do log, sem senhas nem endereços.
 
-Assistente no Telegram inspirado no androide paranoico do *Guia do Mochileiro das
-Galáxias*: brilhante, seco e pessimista — mas sempre prestativo.
+## Apoiar
 
-- Responde pelo **Codex CLI GPT-6 Luna** em sandbox somente leitura.
-- Transcreve mensagens de voz (Whisper).
-- Um único ID administrador configurado em `TELEGRAM_USER_ID`; usuários não autorizados não recebem respostas nem comandos administrativos.
-- Comandos de manutenção protegidos por autorização.
+O HomeLab é gratuito. Se ele rendeu uma boa sessão de cinema, um café ajuda a mantê-lo:
 
-📖 Detalhes: **[`bot/README.md`](bot/README.md)**
+<a href="https://buymeacoffee.com/leonardosteinke"><img src="https://img.shields.io/badge/Me%20pague%20um%20caf%C3%A9-ffdd00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Me pague um café"></a>
 
----
+## Licença
 
-## 🎚️ Política de qualidade
-
-Configurado para baixar **só 720p/1080p de verdade** e **rejeitar gravações de
-cinema** (CAM, TS, TELESYNC, TELECINE, SCR, R5, WORKPRINT) — bloqueio duplo: pela
-qualidade não permitida no perfil + um *custom format* com score `-10000`. Teto de
-tamanho em 85 MB/min (~10 GB para um filme de 2h). Dual audio só com dublagem
-**PT-BR**.
-
----
-
-## 📁 Estrutura
-
-```
-HomeLab/
-├── docker-compose.yml      # todos os serviços
-├── setup.sh                # instalação + provisionamento
-├── start.sh
-├── .env.example            # template (sem segredos)
-├── bot/                    # bot do Telegram (Marvin)
-├── config/                 # config dos serviços (ignorada, exceto rotas .lab)
-├── media/                  # filmes / series / musicas (ignorada)
-└── downloads/              # downloads (ignorada)
-```
-
----
-## 📚 Documentação
-
-| Arquivo | Para quê |
-|---|---|
-| [`SETUP_GUIDE.md`](SETUP_GUIDE.md) | Instalar do zero |
-| [`GUIA_UTILIZACAO.md`](GUIA_UTILIZACAO.md) | Usar no dia a dia |
-| [`bot/README.md`](bot/README.md) | Bot Marvin |
-| [`CLAUDE.md`](CLAUDE.md) | Referência técnica / manutenção |
+Ainda não definida. Para reutilizar o código, fale comigo antes. Cada serviço tem a própria licença.
