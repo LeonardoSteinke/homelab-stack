@@ -210,6 +210,7 @@ docker compose logs -f immich-server           # logs
 **URL:** http://livros.lab
 
 - **Adicionar:** enviar o EPUB pelo site ou mandar o arquivo (até 20 MB) para o Marvin.
+- **Revisão automática:** todo livro novo é revisado sozinho. O Marvin avisa o que mudou e pergunta o que ficou em dúvida.
 - **Mandar ao Kindle:** botão **Enviar ao Kindle** no Marvin ou o ícone de envio na página do livro.
 - **Ligar e desligar:** `/livros on`, `/livros off` e `/livros status` no Marvin.
 - **Livro corrigido:** a cópia que já está no Kindle não se atualiza; excluir de lá e enviar de novo.

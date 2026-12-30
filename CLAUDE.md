@@ -76,6 +76,8 @@ Compose próprio em `projects/calibre` (v4.0.8 fixada; a 5.x reescreveu o app �
 
 Marvin: `/livros on|off|status`; livro enviado como documento (até 20 MB) é importado e ganha o botão **Enviar ao Kindle**. O bot entra no site com `CWA_ADMIN_PASSWORD` de `projects/calibre/.env`: ao trocar a senha do admin no site, atualizar o arquivo também. SMTP em `/admin/mailsettings` (Gmail com senha de app); e-mail do Kindle no perfil do admin.
 
+**Revisão automática:** `livros/auto.py` (serviço de usuário `livros-revisao`) revisa cada livro novo com o Codex, confere e avisa pelo Marvin, com dúvidas respondidas no Telegram. Bot e serviço conversam por arquivos em `projects/calibre/data/revisao`. Testes: `python3 livros/testes.py`; reiniciar o serviço após editar `auto.py` ou `revisar.py`.
+
 **Livro novo ou pedido de revisão:** seguir `livros/COMO_REVISAR.md` (padrão de falas, sumário e metadados; ferramenta `livros/revisar.py`; backup e cópia antes de mexer).
 
 Busca automática de metadados **desligada**: ela associou *Dom Casmurro* a outro livro. Corrigir manualmente pelo site.

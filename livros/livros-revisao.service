@@ -1,0 +1,18 @@
+# Copiar para ~/.config/systemd/user/ e ativar com: systemctl --user enable --now livros-revisao
+[Unit]
+Description=Revisão automática de livros (Calibre-Web + Codex)
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/usuario/workspace/Media_Server
+Environment=PATH=/home/usuario/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 livros/auto.py servico
+Restart=on-failure
+RestartSec=30
+Nice=10
+MemoryMax=1G
+
+[Install]
+WantedBy=default.target

@@ -153,6 +153,8 @@ LIVROS_EXTS      = (".epub", ".mobi", ".azw3", ".azw", ".fb2", ".docx", ".pdf")
 LIVROS_MAX_BYTES = 20 * 1024 * 1024   # limite de download da API de bots do Telegram
 LIVROS_IMPORT_TIMEOUT = 300
 LIVROS_ENVIO_TIMEOUT  = 120
+LIVROS_REVISAO   = os.path.join(LIVROS_DIR, "data/revisao")   # troca de arquivos com livros/auto.py
+LIVROS_REVISAO_UNIT = "livros-revisao"
 _livros_lock     = asyncio.Lock()     # um por vez: o livro novo é identificado pelo ID
 
 # Whisper sob demanda: carrega no primeiro áudio (~2 s em CPU) e descarrega após
@@ -489,6 +491,39 @@ async def _livros_running() -> bool:
         return False
 
 
+async def _revisao_ativa() -> bool:
+    try:
+        r = await asyncio.to_thread(subprocess.run, ["systemctl", "--user", "is-active", LIVROS_REVISAO_UNIT],
+                                    capture_output=True, text=True, timeout=10)
+        return r.stdout.strip() == "active"
+    except Exception:
+        return False
+
+
+def _revisao_pendencias() -> dict:
+    try:
+        with open(os.path.join(LIVROS_REVISAO, "pendencias.json")) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _revisao_pedido(nome: str, texto: str = ""):
+    """Entrega um pedido ao serviço de revisão; o rename evita leitura pela metade."""
+    destino = os.path.join(LIVROS_REVISAO, "pedidos", nome)
+    with open(destino + ".tmp", "w") as f:
+        f.write(texto)
+    os.replace(destino + ".tmp", destino)
+
+
+def _revisao_pergunta(msg_id: int) -> tuple[str, str, dict] | None:
+    for livro, qs in _revisao_pendencias().items():
+        for n, q in qs.items():
+            if q.get("msg") == msg_id:
+                return livro, n, q
+    return None
+
+
 async def _livros_set(want_up: bool) -> str:
     """`stop` (não `down`): com restart unless-stopped, continua desligado após reboot."""
     cmd = ["docker", "compose"] + (["up", "-d"] if want_up else ["stop"])
@@ -807,7 +842,9 @@ async def cmd_livros(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
     if action == "status":
         estado = "🟢 ligada — http://livros.lab" if await _livros_running() else "🔴 desligada"
-        await update.message.reply_text(f"Biblioteca: {estado}")
+        revisao = "🟢 ligada" if await _revisao_ativa() else "🔴 desligada"
+        duvidas = sum(len(q) for q in _revisao_pendencias().values())
+        await update.message.reply_text(f"Biblioteca: {estado}\nRevisão automática: {revisao}\nDúvidas sem resposta: {duvidas}")
         return
     await update.message.chat.send_action(ChatAction.TYPING)
     await send_chunks(update, await _livros_set(action == "on"))
@@ -845,8 +882,11 @@ async def handle_livro(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         if os.path.exists(tmp):
             os.unlink(tmp)
     texto = f"📖 {info['titulo']}\n✍️ {info['autores']}"[:1000]
+    revisando = await _revisao_ativa()
+    if revisando:
+        texto += "\n\n🔎 Vou revisar e aviso quando terminar."
     botoes = InlineKeyboardMarkup([
-        [InlineKeyboardButton("📤 Enviar ao Kindle", callback_data=f"kindle:{info['id']}")],
+        [InlineKeyboardButton("📤 Enviar sem esperar a revisão" if revisando else "📤 Enviar ao Kindle", callback_data=f"kindle:{info['id']}")],
     ])
     if info["capa"]:
         with open(info["capa"], "rb") as capa:
@@ -873,6 +913,46 @@ async def on_kindle_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             [InlineKeyboardButton("🔁 Tentar de novo", callback_data=f"kindle:{book_id}")],
         ]))
     await update.effective_message.reply_text(resultado)
+
+
+@master_only
+async def on_revisao_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Botões das mensagens de livros/auto.py: responder dúvida, desfazer e revisar de novo."""
+    query = update.callback_query
+    if not await _revisao_ativa():
+        await query.answer("A revisão automática está desligada.", show_alert=True)
+        return
+    acao, livro, *resto = query.data.split(":")
+    if acao == "resp":
+        n, valor = resto
+        if n not in _revisao_pendencias().get(livro, {}):
+            await query.answer("Essa dúvida já foi resolvida.")
+            await query.edit_message_reply_markup(None)
+            return
+        await asyncio.to_thread(_revisao_pedido, f"resposta-{livro}-{n}", valor)
+        await query.answer("Anotado")
+        await query.edit_message_text(f"{query.message.text}\n\n➡️ {'Aplicar' if valor == 's' else 'Deixar como está'}")
+        return
+    await asyncio.to_thread(_revisao_pedido, f"{acao}-{livro}")
+    await query.answer("Certo, aviso quando terminar.")
+    await query.edit_message_reply_markup(None)
+
+
+async def _responde_duvida(update: Update) -> bool:
+    """Texto escrito em resposta a uma dúvida da revisão. True se a mensagem era isso."""
+    original = getattr(update.message, "reply_to_message", None)
+    achada = _revisao_pergunta(original.message_id) if original else None
+    if not achada:
+        return False
+    livro, n, q = achada
+    texto = update.message.text.strip()
+    simples = {"sim": "s", "s": "s", "não": "n", "nao": "n", "n": "n"}.get(texto.lower().rstrip(".!"))
+    if q["tipo"] == "site" and not simples:
+        await update.message.reply_text("Para essa, responda sim ou não.")
+        return True
+    await asyncio.to_thread(_revisao_pedido, f"resposta-{livro}-{n}", simples or texto[:200])
+    await update.message.reply_text("📝 Anotado. Aplico e aviso em seguida.")
+    return True
 
 
 @master_only
@@ -1179,6 +1259,8 @@ async def cmd_rede(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 @auth
 async def handle_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if await _responde_duvida(update):
+        return
     await update.message.chat.send_action(ChatAction.TYPING)
     await route_and_reply(update, update.message.text or "")
 
@@ -1320,6 +1402,7 @@ def main():
     # block=False: importar/enviar leva minutos e não pode travar os outros comandos.
     app.add_handler(MessageHandler(filters.Document.ALL, handle_livro, block=False))
     app.add_handler(CallbackQueryHandler(on_kindle_button, pattern=r"^kindle:\d+$", block=False))
+    app.add_handler(CallbackQueryHandler(on_revisao_button, pattern=r"^(?:resp:\d+:\d+:[sn]|(?:desfazer|revisar):\d+)$"))
 
     if MASTER_ID is None:
         logger.error("Sem TELEGRAM_USER_ID válido: o bot vai ignorar todas as mensagens")

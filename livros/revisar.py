@@ -229,14 +229,16 @@ def desembrulhar(c):
 
 
 # ---------- correções ----------
-def texto_seguro(s, trocas):
+def texto_seguro(s, trocas, enclise=True):
     partes = re.split(r'(<[^>]+>)', s)
     for i in range(0, len(partes), 2):
         t = partes[i]
         for a, b in trocas:
             t = re.sub(r'(?<!\w)' + re.escape(a) + r'(?!\w)', lambda _: b, t)
         t = re.sub(r'(?<=\s)á(?=\s)', 'à', t)
-        t = re.sub(r'\b(?!pêlos?\b)(\w+)([áêíô])(l[oa]s?)\b', r'\1\2-\3', t, flags=re.I)   # derrubálo (mas não 'pêlo')
+        t = re.sub(r'(?<!\bo )(?<!\bum )(?<!\w)ás(?= \w+s\b)', 'às', t)
+        t = re.sub(r'(?<=\s)-(?=,)', '—', t)
+        if enclise: t = re.sub(r'\b(?!pêlos?\b)(\w+)([áêíô])(l[oa]s?)\b', r'\1\2-\3', t, flags=re.I)   # derrubálo (mas não 'pêlo')
         if not re.search(r'www|http|\.(?:com|biz|net|org|love)', t, re.I) and not re.search(r'\w\.\w+\.\w', t):
             t = re.sub(NUM, r'\1 ', t)                                    # ele.Você
         t = re.sub(r'(?<!\w)[–-](?=\s)|(?<=\s)–(?=\S)|^–|(?<=\S)–(?!\w)|(?<!\w)–', '—', t)
@@ -271,7 +273,7 @@ def espacar(c, tudo=False):
     return c
 
 
-def corrigir(entrada, saida, aspas=False, juntar=False, trocas=(), colados=False):
+def corrigir(entrada, saida, aspas=False, juntar=False, trocas=(), colados=False, enclise=True):
     z, opf, ordem, _ = abrir(entrada)
     novo, rel = {}, collections.Counter()
     for f in ordem:
@@ -288,7 +290,7 @@ def corrigir(entrada, saida, aspas=False, juntar=False, trocas=(), colados=False
             vao = s[u:m.start()]
             t, c = limpo(m[3]), m[3]
             if m[2] == 'p' and t:
-                c = espacar(texto_seguro(c, trocas), colados)
+                c = espacar(texto_seguro(c, trocas, enclise), colados)
                 a = limpo(out[ult]) if ult is not None else ''
                 corte = juntar and re.match('[a-zà-ú]', t) and len(a) > 45 and re.search(r'[\w,”"…)–—-]$|\.\.\.$', a) and 'www' not in t + a and 'http' not in t + a
                 falta = aspas and a.count('“') > a.count('”') and t.count('”') > t.count('“')
@@ -325,8 +327,15 @@ UNID = 'zero um dois três quatro cinco seis sete oito nove dez onze doze treze 
 DEZ = {'vinte': 20, 'trinta': 30, 'quarenta': 40, 'cinquenta': 50}
 
 
+def romano(t):
+    if not re.fullmatch(r'(?=.)(?:x[lc]|l?x{0,3})(?:i[xv]|v?i{0,3})', t, re.I): return None
+    v = [{'i': 1, 'v': 5, 'x': 10, 'l': 50, 'c': 100}[c] for c in t.lower()]
+    return sum(-a if a < b else a for a, b in zip(v, v[1:] + [0]))
+
+
 def numero(t):
     n = 0
+    if romano(t): return romano(t)
     for p in t.lower().replace('catorze', 'quatorze').split(' e '):
         if p.isdigit(): n += int(p)
         elif p in UNID: n += UNID.index(p)
@@ -349,6 +358,9 @@ def rotulo(txt, seguintes):
     a = re.match(r'(\d+|pr[óo]logo|ep[íi]logo)\.?[\s—–-]+(.+)$', corpo, re.I)
     if a: corpo, extra = a[1], a[2]
     n = numero(corpo)
+    if n is None and not a:                         # título antes do número: 'Uma festa' / 'Capítulo I'
+        k = next((numero(c[1]) for x in seguintes for c in [re.match(r'cap[ií]tulo\s+(\w+)$', x, re.I)] if c), None)
+        if k is not None: return f'Capítulo {k} — {caixa(corpo)}'
     seg = [x for x in seguintes if x != txt and numero(re.sub(r'(?i)^cap[ií]tulo\s+|[—–\s]+$|^[—–\s]+', '', x)) is None and x.lower() != corpo.lower()][:1]
     if not extra and seg and len(seg[0]) < 75 and not re.search(r'[.!?…:,”"]$|^[“"—–-]', seg[0]): extra = seg[0]
     if n is not None: base = f'Capítulo {n}'
@@ -358,7 +370,8 @@ def rotulo(txt, seguintes):
     return base[0].upper() + base[1:] + (f' — {extra}' if extra else '')
 
 
-def padronizar(entrada, saida):
+def padronizar(entrada, saida, paginas_site=(), rotulos=None):
+    """paginas_site: arquivos internos a remover; rotulos: {nome gerado: nome corrigido}."""
     z, opf, ordem, itens = abrir(entrada)
     raiz = re.search(r'full-path="([^"]+)"', z.read('META-INF/container.xml').decode()).group(1)
     base = posixpath.dirname(raiz)
@@ -367,6 +380,8 @@ def padronizar(entrada, saida):
     rel = collections.Counter(); fora = []; velho = None
     for f in ordem:
         B = [t for _, _, t in blocos(z, [f])]
+        if f in paginas_site:
+            fora.append(f); rel['páginas de site removidas'] += 1; continue
         if B and len(B) < 90 and PAG_SUMARIO.match(B[0]):
             if velho: fora.append(f)
             velho = velho or f; continue
@@ -404,6 +419,7 @@ def padronizar(entrada, saida):
         B = [limpo(m[3]) for m in BLOCO.finditer(s[:20000]) if limpo(m[3])]
         if re.match('agradec', txt, re.I) and not (B and re.match('agradec', B[0], re.I)): continue
         r = rotulo(txt, B[:3])
+        r = (rotulos or {}).get(r, r)
         if (f, frag) in vistos: continue
         vistos.add((f, frag)); caps.append((f, frag, r))
     # página de sumário (reaproveita a antiga, se houver)

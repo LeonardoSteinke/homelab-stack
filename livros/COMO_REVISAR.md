@@ -3,6 +3,8 @@
 Roteiro para deixar qualquer livro no padrão da biblioteca. Serve para o Claude e para uso manual.
 Ferramenta: `python3 livros/revisar.py -h`.
 
+Livros novos passam antes pela revisão automática (`livros/auto.py`, ver [`README.md`](README.md)). Este roteiro é para o que ela não resolve: coletânea, capítulo repetido, livro sem parágrafos ou leitura mais cuidadosa.
+
 ## Padrão da biblioteca
 
 - **Falas** com travessão: `— Vamos — disse Pedro. — Já é tarde.` Aspas só para citação, ironia e pensamento.

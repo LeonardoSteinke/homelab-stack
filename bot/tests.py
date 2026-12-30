@@ -66,7 +66,7 @@ class TestOnlyMasterCanTalk(unittest.IsolatedAsyncioTestCase):
     async def test_commands_ignore_strangers_without_reply(self):
         from types import SimpleNamespace as NS
         for cmd in (bot.cmd_id, bot.cmd_help, bot.cmd_start, bot.cmd_desktop,
-                    bot.cmd_livros, bot.handle_livro, bot.on_kindle_button):
+                    bot.cmd_livros, bot.handle_livro, bot.on_kindle_button, bot.on_revisao_button):
             upd = _update(12345)
             with self.subTest(cmd.__name__ if hasattr(cmd, "__name__") else cmd):
                 await cmd(upd, NS(args=["on"]))
@@ -157,6 +157,41 @@ class TestLivros(unittest.IsolatedAsyncioTestCase):
         botao = upd.callback_query.edit_message_reply_markup.await_args.args[0].inline_keyboard[0][0]
         self.assertEqual(botao.callback_data, "kindle:7")
         self.assertEqual(upd.message.reply_text.await_args.args[0], "❌ falhou")
+
+
+class TestRevisaoLivros(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        import json, os, tempfile
+        from unittest.mock import AsyncMock, patch
+        self.dir = tempfile.TemporaryDirectory(); self.addCleanup(self.dir.cleanup)
+        os.mkdir(self.dir.name + "/pedidos")
+        with open(self.dir.name + "/pendencias.json", "w") as f:
+            json.dump({"50": {"0": {"tipo": "troca", "msg": 700}, "1": {"tipo": "site", "msg": 701}}}, f)
+        for p in (patch.object(bot, "LIVROS_REVISAO", self.dir.name),
+                  patch.object(bot, "_revisao_ativa", AsyncMock(return_value=True))):
+            p.start(); self.addCleanup(p.stop)
+
+    def pedidos(self):
+        import os
+        d = self.dir.name + "/pedidos/"
+        return {n: open(d + n).read() for n in os.listdir(d)}
+
+    async def test_buttons_become_requests(self):
+        from types import SimpleNamespace as NS
+        from unittest.mock import AsyncMock
+        for dado in ("resp:50:0:s", "resp:50:9:s", "desfazer:50"):
+            upd = _update(99999)
+            upd.callback_query = NS(data=dado, answer=AsyncMock(), edit_message_reply_markup=AsyncMock(),
+                                    edit_message_text=AsyncMock(), message=NS(text="?"))
+            await bot.on_revisao_button(upd, None)
+        self.assertEqual(self.pedidos(), {"resposta-50-0": "s", "desfazer-50": ""})
+
+    async def test_written_reply_answers_question(self):
+        from types import SimpleNamespace as NS
+        for msg, texto, esperado in ((700, "não sou", True), (701, "talvez", True), (701, "Não", True), (999, "oi", False)):
+            upd = _update(99999); upd.message.text = texto; upd.message.reply_to_message = NS(message_id=msg)
+            self.assertEqual(await bot._responde_duvida(upd), esperado)
+        self.assertEqual(self.pedidos(), {"resposta-50-0": "não sou", "resposta-50-1": "n"})
 
 
 class _FakeSegment:
