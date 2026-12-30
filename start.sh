@@ -4,7 +4,11 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 echo "→ Subindo serviços Docker..."
-docker compose -f "$SCRIPT_DIR/docker-compose.yml" up -d
+cd "$SCRIPT_DIR"
+if grep -qE '^COMPOSE_PROFILES=.+' .env; then docker compose up -d; fi
+for p in immich calibre; do   # fotos e livros: só se instalados
+  if [[ -f "projects/$p/.env" ]]; then docker compose --project-directory "projects/$p" up -d; fi
+done
 
 echo "→ Iniciando bot Telegram..."
 if systemctl --user is-enabled telegram-bot &>/dev/null; then

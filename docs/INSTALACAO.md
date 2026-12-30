@@ -18,21 +18,23 @@ git clone https://github.com/LeonardoSteinke/homelab-stack.git && cd homelab-sta
 bash setup.sh
 ```
 
-O instalador mostra a lista de opcionais. Digite os números para ligar ou desligar e Enter para seguir.
+O instalador mostra a lista. Digite os números para ligar ou desligar e Enter para seguir.
 
-| Serviço | Para que serve | |
-|---|---|---|
-| Jellyfin, Prowlarr, Radarr, Sonarr, Bazarr, qBittorrent | achar, baixar, legendar e assistir | **essencial** |
-| `rede` | endereços `.lab` e bloqueio de anúncios (Pi-hole e nginx) | recomendado |
-| `homarr` | painel inicial com atalhos | opcional |
-| `portainer` | painel do Docker | opcional |
-| `flaresolverr` | abre indexadores protegidos pelo Cloudflare | opcional |
-| `monitoramento` | gráficos, registros e alertas; precisa do bot do Telegram | opcional |
-| `tailscale` | acesso de fora, só para os seus aparelhos | opcional |
-| `cloudflare` | acesso pela internet, com domínio próprio | opcional |
-| `marvin` | assistente no Telegram; precisa do Codex CLI | opcional |
+| Opção | O que instala |
+|---|---|
+| `filmes` | Jellyfin, Prowlarr, Radarr, Sonarr, Bazarr e qBittorrent: achar, baixar, legendar e assistir |
+| `fotos` | Immich: cópia automática das fotos do celular; reserve uns 4 GB de memória |
+| `livros` | Calibre-Web: biblioteca e envio ao Kindle |
+| `rede` | Pi-hole e nginx: endereços `.lab` e bloqueio de anúncios |
+| `homarr` | painel inicial com atalhos |
+| `portainer` | painel do Docker |
+| `flaresolverr` | abre indexadores protegidos pelo Cloudflare; só com `filmes` |
+| `monitoramento` | gráficos, registros e alertas; precisa do bot do Telegram |
+| `cloudflare` | acesso pela internet, com domínio próprio |
+| `tailscale` | acesso de fora, só para os seus aparelhos |
+| `marvin` | assistente no Telegram; precisa do Codex CLI |
 
-Sem perguntas: `bash setup.sh --opcionais rede,homarr` (ou `nenhum`).
+Nenhuma é obrigatória. Sem perguntas: `bash setup.sh --servicos fotos,rede`.
 
 ### O que ele faz
 
@@ -40,19 +42,21 @@ Sem perguntas: `bash setup.sh --opcionais rede,homarr` (ou `nenhum`).
 2. Cria o `.env`, com senhas aleatórias.
 3. Com `rede`, libera a porta 53, que o Pi-hole usa.
 4. Sobe os serviços escolhidos.
-5. Liga um ao outro: qBittorrent no Radarr e no Sonarr, os dois no Prowlarr e no Bazarr, legendas em português, e o perfil de qualidade 720p/1080p com as regras de áudio.
+5. Liga um ao outro. Em filmes: qBittorrent no Radarr e no Sonarr, os dois no Prowlarr e no Bazarr, legendas em português, e o perfil de qualidade 720p/1080p com as regras de áudio.
+6. Em fotos, organiza por ano e mês e limita o uso da máquina. Em livros, troca a senha de fábrica.
 
-Pode rodar de novo quando quiser, para mudar os opcionais ou depois de atualizar. Ele não desfaz o que você ajustou pelo site. Um opcional desligado para de subir, mas o container antigo continua até você rodar `docker compose rm -sf <serviço>`.
+Pode rodar de novo quando quiser, para mudar os serviços ou depois de atualizar. Ele não desfaz o que você ajustou pelo site. Um serviço desmarcado deixa de ser cuidado, mas o que já estava no ar continua. Para tirar: `docker compose rm -sf <serviço>` ou, em fotos e livros, `docker compose --project-directory projects/immich down` (ou `projects/calibre`). Os dados ficam.
 
 ## Primeiro acesso
 
-Os endereços aparecem no fim da instalação. As senhas do qBittorrent e do Pi-hole estão no `.env`.
+Os endereços e o lugar de cada senha aparecem no fim da instalação. Siga o que você instalou:
 
-1. **Jellyfin** (`:8096`): crie a sua conta e adicione as bibliotecas `/media/filmes` e `/media/series`.
-2. **Radarr** (`:7878`), **Sonarr** (`:8989`) e **Prowlarr** (`:9696`): crie um usuário em cada um.
-3. **Prowlarr → Indexers**: adicione os indexadores. Eles aparecem sozinhos no Radarr e no Sonarr.
-4. **Radarr**: adicione um filme com o perfil `HD - 720p/1080p` e acompanhe em **Activity**.
-5. **Homarr** (`:7575`), se instalou: siga a criação da conta e monte o painel.
+- **Jellyfin** (`:8096`): crie a sua conta e adicione as bibliotecas `/media/filmes` e `/media/series`.
+- **Radarr** (`:7878`), **Sonarr** (`:8989`) e **Prowlarr** (`:9696`): crie um usuário em cada um.
+- **Prowlarr → Indexers**: adicione os indexadores. Eles aparecem sozinhos no Radarr e no Sonarr. Depois, adicione um filme no Radarr e acompanhe em **Activity**.
+- **Immich** (`:2283`): crie a sua conta. No celular, instale o app Immich, use `http://IP_DO_SERVIDOR:2283` como endereço e ligue o backup.
+- **Calibre-Web** (`:8083`): entre como `admin`. O envio ao Kindle precisa de um e-mail: veja [livros/README.md](../livros/README.md).
+- **Homarr** (`:7575`): siga a criação da conta e monte o painel.
 
 Com placa de vídeo Intel, ligue **VA-API** em Jellyfin → Painel → Reprodução.
 
@@ -76,11 +80,15 @@ Precisa do token de um bot do [@BotFather](https://t.me/BotFather), do seu ID e 
 ```bash
 git pull
 docker compose pull && docker compose up -d
+docker compose --project-directory projects/immich pull    # se usa fotos
+docker compose --project-directory projects/immich up -d
 ```
+
+Immich e Calibre-Web ficam numa versão principal fixa. Para subir de versão, leia antes as notas dela.
 
 ## Backup
 
-`./backup.sh` copia configurações, `.env` e bancos para `~/backups/homelab`, e guarda os sete últimos. **Filmes, downloads e fotos não entram.** Leve uma cópia para outro disco.
+`./backup.sh` copia configurações, `.env` e bancos para `~/backups/homelab`, e guarda os sete últimos. **Filmes, downloads e fotos não entram.** Leve o backup e a pasta `projects/immich/library` para outro disco.
 
 ## Problemas comuns
 
@@ -97,4 +105,4 @@ docker compose pull && docker compose up -d
 | Permissão negada em `media` ou `downloads` | `sudo chown -R $USER: media downloads` |
 | Outra coisa | `docker compose logs --tail 50 <serviço>` |
 
-Para parar tudo: `docker compose down`. Seus dados continuam guardados.
+Para parar tudo: `docker compose down` e, em fotos e livros, o mesmo com `--project-directory projects/immich` ou `projects/calibre`. Seus dados continuam guardados.

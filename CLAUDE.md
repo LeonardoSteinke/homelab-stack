@@ -35,14 +35,14 @@ bash setup.sh                     # provisioning inicial
 ## .env — variáveis-chave
 
 `PUID`/`PGID`, `TZ=America/Sao_Paulo`, `LOCAL_IP`/`SERVER_IP` (IP LAN atual, mantido pelo timer), `TAILSCALE_IP`, `LAN_DOMAINS`/`LAN_DOMAINS_PUBLIC` (domínios próprios no DNS da casa).
-Instalação: `COMPOSE_PROFILES` e `OPCIONAIS` (serviços escolhidos), `DRI_DEVICE`/`VIDEO_GID`/`RENDER_GID` (GPU), `QBITTORRENT_*`, `OPENSUBTITLES_*`.
+Instalação: `SERVICOS` (o que foi escolhido) e `COMPOSE_PROFILES` (calculado dele), `DRI_DEVICE`/`VIDEO_GID`/`RENDER_GID` (GPU), `QBITTORRENT_*`, `OPENSUBTITLES_*`.
 Segredos: `PIHOLE_PASSWORD`, `CLOUDFLARE_TUNNEL_TOKEN`, `HOMARR_SECRET_KEY`.
 Bot: `TELEGRAM_TOKEN`, um `TELEGRAM_USER_ID`, `WHISPER_MODEL`.
 APIs opcionais: `JELLYFIN_API_KEY`, `BAZARR_API_KEY`.
 
 ## Instalador
 
-`setup.sh` pergunta os opcionais, grava `.env` e chama `instalador/provisionar.py`, que liga Prowlarr, Radarr, Sonarr, Bazarr e qBittorrent pelas APIs. Os dois podem ser repetidos: só acrescentam o que falta. Opcionais são perfis do Compose (`rede`, `homarr`, `portainer`, `flaresolverr`, `observability`, `cloudflare`), ativados por `COMPOSE_PROFILES`; passar `--profile` na linha de comando ignora essa variável.
+`setup.sh` pergunta os serviços, grava `.env` e chama `instalador/provisionar.py`, que liga Prowlarr, Radarr, Sonarr, Bazarr e qBittorrent pelas APIs, ajusta o Immich e troca a senha de fábrica do Calibre-Web. Os dois podem ser repetidos: só acrescentam o que falta. Os serviços do compose principal são perfis (`filmes`, `rede`, `homarr`, `portainer`, `flaresolverr`, `observability`, `cloudflare`), ativados por `COMPOSE_PROFILES`; passar `--profile` na linha de comando ignora essa variável.
 
 ## O que é local
 
@@ -73,15 +73,15 @@ Timers systemd de usuário (`~/.config/systemd/user/`, linger ativo):
 
 ## Immich (fotos)
 
-Compose próprio em `projects/immich` (v3 fixada; atualizar uma versão principal por vez, lendo as notas da release). Substituiu o Nextcloud (removido em 2026-12-03; dump final em `~/backups/nextcloud-removido-2026-12-03/`). Backup do iPhone pelo app do Immich. Biblioteca em `projects/immich/library` (template `{{y}}/{{MM}}`), **fora do `backup.sh`** — só o dump do Postgres entra.
+Compose próprio em `projects/immich` (versionado; o `.env` é local; v3 fixada; atualizar uma versão principal por vez, lendo as notas da release). Substituiu o Nextcloud (removido em 2026-12-03; dump final em `~/backups/nextcloud-removido-2026-12-03/`). Backup do iPhone pelo app do Immich. Biblioteca em `projects/immich/library` (template `{{y}}/{{MM}}`), **fora do `backup.sh`** — só o dump do Postgres entra.
 
 Máquina fraca (i5-4260U): `mem_limit` em todos os containers, concorrência 1 em thumbnails/IA, OCR e transcodificação de vídeo **desligados** (config salva no banco, tabela `system_metadata`, chave `system-config`). A GPU Haswell não acelera a IA (OpenVINO) nem decodifica HEVC.
 
 ## Livros (Calibre-Web Automated)
 
-Guia do serviço: `livros/README.md` (inclui cópia do compose; atualizar junto).
+Guia do serviço: `livros/README.md`.
 
-Compose próprio em `projects/calibre` (v4.0.8 fixada; a 5.x reescreveu o app — fazer backup e ler as notas antes de migrar). Biblioteca em `data/library`, incluída no `backup.sh`. Arquivos em `data/ingest` são **apagados** após a importação.
+Compose próprio em `projects/calibre` (versionado; o `.env` é local; v4.0.8 fixada; a 5.x reescreveu o app — fazer backup e ler as notas antes de migrar). Biblioteca em `data/library`, incluída no `backup.sh`. Arquivos em `data/ingest` são **apagados** após a importação.
 
 Marvin: `/livros on|off|status`; livro enviado como documento (até 20 MB) é importado e ganha o botão **Enviar ao Kindle**. O bot entra no site com `CWA_ADMIN_PASSWORD` de `projects/calibre/.env`: ao trocar a senha do admin no site, atualizar o arquivo também. SMTP em `/admin/mailsettings` (Gmail com senha de app); e-mail do Kindle no perfil do admin.
 

@@ -28,6 +28,12 @@ __pycache__/
 # ─── Projetos pessoais (conteúdo ignorado, template e README versionados) ────
 projects/*/
 !projects/_template/
+!projects/immich/
+projects/immich/*
+!projects/immich/docker-compose.yml
+!projects/calibre/
+projects/calibre/*
+!projects/calibre/docker-compose.yml
 !projects/README.md
 projects/projetos.json
 livros/PENDENCIAS.md

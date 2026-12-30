@@ -16,10 +16,10 @@ ESPERA = int(os.environ.get('ESPERA', '180'))
 def diz(t): print(f'  {t}', flush=True)
 
 
-def ambiente():
+def ambiente(arquivo=RAIZ / '.env'):
     """Lê o .env sem executá-lo."""
     d = {}
-    for l in (RAIZ / '.env').read_text(encoding='utf-8').splitlines():
+    for l in arquivo.read_text(encoding='utf-8').splitlines():
         k, s, v = l.partition('=')
         if s and not l.lstrip().startswith('#'): d[k.strip()] = v[1:-1] if len(v) > 1 and v[0] == v[-1] == "'" else v
     return d
@@ -152,18 +152,58 @@ def bazarr(arrs, env):
     if d: chama('system/settings', d); diz('bazarr: legendas em português ligadas ao radarr e ao sonarr')
 
 
+def docker(*a, entrada=None):
+    r = subprocess.run(['docker', *a], input=entrada, capture_output=True, text=True, timeout=120)
+    if r.returncode: raise RuntimeError((r.stderr or r.stdout).strip()[-300:])
+    return r.stdout.strip()
+
+
+def responde(url):
+    def f():
+        with urllib.request.urlopen(url, timeout=5) as r: return r.status == 200
+    return f
+
+
+def immich():
+    """Ajustes para máquina simples; só entram se ninguém configurou nada ainda."""
+    espera('immich', responde('http://127.0.0.1:2283/api/server/ping'))
+    cfg = {'job': {k: {'concurrency': 1} for k in ('smartSearch', 'faceDetection', 'thumbnailGeneration')},
+           'machineLearning': {'ocr': {'enabled': False}}, 'storageTemplate': {'enabled': True, 'template': '{{y}}/{{MM}}/{{filename}}'}}
+    r = docker('exec', '-i', 'immich_postgres', 'sh', '-c', 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
+               entrada=f"insert into system_metadata (key, value) values ('system-config', '{json.dumps(cfg)}') on conflict do nothing;")
+    if r.endswith('1'):
+        docker('restart', 'immich_server'); espera('immich', responde('http://127.0.0.1:2283/api/server/ping'))
+        diz('immich: pastas por ano e mês, uma tarefa pesada por vez')
+
+
+def calibre():
+    """Troca a senha de fábrica (admin/admin123) pela de projects/calibre/.env."""
+    espera('calibre', responde('http://127.0.0.1:8083/login'))
+    senha = ambiente(RAIZ / 'projects/calibre/.env')['CWA_ADMIN_PASSWORD']
+    fabrica = "import sqlite3,sys;from werkzeug.security import check_password_hash as c;h=sqlite3.connect('/config/app.db').execute(\"select password from user where name='admin'\").fetchone();sys.exit(0 if h and c(h[0],'admin123') else 3)"
+    r = subprocess.run(['docker', 'exec', 'calibre_web', 'python3', '-c', fabrica], capture_output=True, text=True)
+    if r.returncode == 3: return
+    if r.returncode: raise RuntimeError(r.stderr.strip()[-300:])
+    docker('exec', 'calibre_web', 'python3', '/app/calibre-web-automated/cps.py', '-p', '/config/app.db', '-s', f'admin:{senha}')
+    docker('exec', 'calibre_web', 'python3', '-c', "import sqlite3;c=sqlite3.connect('/config/app.db');c.execute(\"update user set locale='pt_BR' where name='admin'\");c.commit()")
+    docker('restart', 'calibre_web'); espera('calibre', responde('http://127.0.0.1:8083/login')); diz('calibre: senha trocada e site em português')
+
+
 def main():
-    env = ambiente(); perfis = env.get('COMPOSE_PROFILES', '').split(','); falhas = []
+    env = ambiente(); perfis = env.get('COMPOSE_PROFILES', '').split(','); escolhas = env.get('SERVICOS', '').split(','); falhas = []
 
     def tenta(nome, f, *a):
         try: return f(*a)
         except Exception as e: falhas.append(nome); print(f'  ! {nome}: {e}', file=sys.stderr)
-    tenta('qbittorrent', qbittorrent, env)
-    arrs = []
-    for app, pasta in (('radarr', '/movies'), ('sonarr', '/tv')):
-        a = tenta(app, Arr, app)
-        if a: arrs.append(a); tenta(app + ' (qualidade)', qualidade, a, pasta); tenta(app + ' (download)', baixador, a, env)
-    tenta('prowlarr', prowlarr, arrs, perfis); tenta('bazarr', bazarr, arrs, env)
+    if 'filmes' in escolhas:
+        tenta('qbittorrent', qbittorrent, env)
+        arrs = []
+        for app, pasta in (('radarr', '/movies'), ('sonarr', '/tv')):
+            a = tenta(app, Arr, app)
+            if a: arrs.append(a); tenta(app + ' (qualidade)', qualidade, a, pasta); tenta(app + ' (download)', baixador, a, env)
+        tenta('prowlarr', prowlarr, arrs, perfis); tenta('bazarr', bazarr, arrs, env)
+    if 'fotos' in escolhas: tenta('immich', immich)
+    if 'livros' in escolhas: tenta('calibre', calibre)
     if falhas: sys.exit('  Ficou faltando: ' + ', '.join(falhas) + '. Rode de novo: python3 instalador/provisionar.py')
     diz('tudo ligado')
 

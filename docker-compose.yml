@@ -40,6 +40,7 @@ services:
   prowlarr:
     image: lscr.io/linuxserver/prowlarr:latest
     container_name: prowlarr
+    profiles: ["filmes"]
     environment:
       - PUID=${PUID}
       - PGID=${PGID}
@@ -57,6 +58,7 @@ services:
   radarr:
     image: lscr.io/linuxserver/radarr:latest
     container_name: radarr
+    profiles: ["filmes"]
     environment:
       - PUID=${PUID}
       - PGID=${PGID}
@@ -78,6 +80,7 @@ services:
   sonarr:
     image: lscr.io/linuxserver/sonarr:latest
     container_name: sonarr
+    profiles: ["filmes"]
     environment:
       - PUID=${PUID}
       - PGID=${PGID}
@@ -99,6 +102,7 @@ services:
   bazarr:
     image: lscr.io/linuxserver/bazarr:latest
     container_name: bazarr
+    profiles: ["filmes"]
     environment:
       - PUID=${PUID}
       - PGID=${PGID}
@@ -121,6 +125,7 @@ services:
   qbittorrent:
     image: lscr.io/linuxserver/qbittorrent:latest
     container_name: qbittorrent
+    profiles: ["filmes"]
     environment:
       - PUID=${PUID}
       - PGID=${PGID}
@@ -142,6 +147,7 @@ services:
   jellyfin:
     image: jellyfin/jellyfin:latest
     container_name: jellyfin
+    profiles: ["filmes"]
     user: "${PUID}:${PGID}"
     group_add:
       - "${VIDEO_GID:-44}"    # video — acesso ao /dev/dri/card*

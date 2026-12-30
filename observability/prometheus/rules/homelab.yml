@@ -64,10 +64,10 @@ groups:
           description: "{{ $labels.name }} reiniciou nos últimos 15 minutos."
 
       - alert: EssentialContainerMissing
-        expr: absent(container_last_seen{name="nginx-proxy"}) or absent(container_last_seen{name="immich_server"}) or absent(container_last_seen{name="jellyfin"})
+        expr: count by (name) (container_last_seen{name=~"nginx-proxy|immich_server|jellyfin"} offset 15m) unless count by (name) (container_last_seen{name=~"nginx-proxy|immich_server|jellyfin"})
         for: 3m
         labels:
           severity: critical
         annotations:
           summary: "Container essencial ausente"
-          description: "Um container essencial deixou de aparecer no cAdvisor."
+          description: "{{ $labels.name }} estava no ar há 15 minutos e sumiu."

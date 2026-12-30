@@ -2,6 +2,7 @@
 
 Biblioteca de e-books com envio ao Kindle por e-mail. Roda em um contêiner só (`calibre_web`), sem banco separado.
 
+- **Instalar:** `bash setup.sh`, opção **livros**. A senha do `admin` fica em `projects/calibre/.env`.
 - **Acesso:** http://livros.lab (Tailscale) ou `http://<IP-LAN>:8083`. Não está exposto na internet.
 - **Programa:** Calibre-Web Automated, versão fixada em 4.0.8. A 5.x reescreveu o app: fazer backup e ler as notas antes de migrar.
 
@@ -9,7 +10,7 @@ Biblioteca de e-books com envio ao Kindle por e-mail. Roda em um contêiner só 
 
 | Caminho | O que é |
 |---|---|
-| `projects/calibre/docker-compose.yml` | Definição do contêiner (fora do Git; cópia no fim desta página) |
+| `projects/calibre/docker-compose.yml` | Definição do contêiner |
 | `projects/calibre/.env` | `CWA_ADMIN_PASSWORD`, usada pelo Marvin para entrar no site |
 | `projects/calibre/data/library` | Livros e catálogo (`metadata.db`) |
 | `projects/calibre/data/config` | Usuários, e-mail e ajustes |
@@ -79,39 +80,3 @@ Para restaurar: parar o contêiner, guardar a pasta `data` atual com outro nome,
 | "O Calibre-Web recusou o login" | Senha do `.env` diferente da senha do site |
 | Livro novo não foi revisado | `/livros status`; depois o log de `livros-revisao` |
 | E-mail saiu, mas não chegou ao Kindle | Remetente não aprovado na Amazon ou endereço do Kindle errado |
-
-## Cópia do docker-compose.yml
-
-```yaml
-# Biblioteca de livros + Send to Kindle (Calibre-Web Automated).
-# Acesso: http://livros.lab (nginx-proxy) ou http://<IP-LAN>:8083. Sem exposição pública.
-# Versão fixada: a 5.x reescreveu o app; ler as notas e fazer backup antes de migrar.
-# data/ entra no backup diário (backup.sh). Arquivos em data/ingest são APAGADOS após importar.
-
-name: calibre
-
-services:
-  calibre-web:
-    container_name: calibre_web
-    image: crocodilestick/calibre-web-automated:v4.0.8
-    environment:
-      PUID: 1000
-      PGID: 1000
-      TZ: America/Sao_Paulo
-      NETWORK_SHARE_MODE: "false"
-    volumes:
-      - ./data/config:/config
-      - ./data/library:/calibre-library
-      - ./data/ingest:/cwa-book-ingest
-    ports:
-      - "0.0.0.0:8083:8083"
-    restart: unless-stopped
-    mem_limit: 1536m
-    cpus: 2
-    networks: [proxy_net]
-
-networks:
-  proxy_net:
-    external: true
-    name: media_server_media_net
-```

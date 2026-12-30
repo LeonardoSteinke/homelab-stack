@@ -47,20 +47,20 @@ flowchart LR
 
 ## Escolha o que usar
 
-| | Serviços | Precisa? |
-|---|---|---|
-| 🎬 **Filmes e séries** | Jellyfin, qBittorrent, Prowlarr, Radarr, Sonarr e Bazarr | vem sempre |
-| 🔗 **Endereços `.lab`** | Pi-hole e nginx | recomendado |
-| 🧭 **Painéis** | Homarr e Portainer | opcional |
-| 🧩 **Indexadores protegidos** | FlareSolverr | opcional |
-| 🔐 **Acesso de fora** | Tailscale ou Cloudflare Tunnel | opcional |
-| 📈 **Monitoramento** | Grafana, Prometheus, Loki e alertas ([guia](observability/README.md)) | opcional |
-| 🤖 **Marvin** | bot do Telegram, roda fora do Docker ([guia](bot/README.md)) | opcional |
-| 📷 **Fotos** | Immich ([guia oficial](https://docs.immich.app)) | à parte |
-| 📚 **Livros** | Calibre-Web e revisão automática ([guia](livros/README.md)) | à parte |
-| 🚀 **Seus aplicativos** | qualquer um com Docker ([guia](projects/README.md)) | à parte |
+Nada é obrigatório: instale só fotos, só filmes ou tudo.
 
-"À parte" quer dizer que o instalador ainda não cuida deles: cada um tem o seu guia.
+| | Serviços | |
+|---|---|---|
+| 🎬 **Filmes e séries** | Jellyfin, qBittorrent, Prowlarr, Radarr, Sonarr e Bazarr | já vem marcado |
+| 📷 **Fotos** | Immich | o mais pesado: reserve uns 4 GB de memória |
+| 📚 **Livros** | Calibre-Web ([guia](livros/README.md)) | revisão automática à parte, com o Codex |
+| 🔗 **Endereços `.lab`** | Pi-hole e nginx | já vem marcado |
+| 🧭 **Painéis** | Homarr e Portainer | |
+| 🧩 **Indexadores protegidos** | FlareSolverr | só com filmes |
+| 🔐 **Acesso de fora** | Tailscale ou Cloudflare Tunnel | |
+| 📈 **Monitoramento** | Grafana, Prometheus, Loki e alertas ([guia](observability/README.md)) | precisa do bot do Telegram |
+| 🤖 **Marvin** | bot do Telegram, roda fora do Docker ([guia](bot/README.md)) | precisa do Codex |
+| 🚀 **Seus aplicativos** | qualquer um com Docker ([guia](projects/README.md)) | você acrescenta depois |
 
 ### Instalar
 
@@ -71,7 +71,7 @@ git clone https://github.com/LeonardoSteinke/homelab-stack.git && cd homelab-sta
 bash setup.sh
 ```
 
-Você marca os opcionais da lista acima, e o instalador faz o resto: cria as senhas, sobe os serviços e **liga um ao outro**, com legendas em português e as regras de qualidade prontas. No fim, falta criar a conta do Jellyfin e escolher os indexadores. O passo a passo está em [docs/INSTALACAO.md](docs/INSTALACAO.md).
+Você marca o que quer, e o instalador faz o resto: cria as senhas, sobe os serviços e **liga um ao outro**, com legendas em português e as regras de qualidade prontas. No fim, ele lista o que falta, como criar as suas contas. O passo a passo está em [docs/INSTALACAO.md](docs/INSTALACAO.md).
 
 ## Documentação
 

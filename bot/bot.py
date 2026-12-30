@@ -127,6 +127,11 @@ SERVICES_LIST = [
     ("Homarr",      7575, "home.lab"),
     ("Portainer",   9000, None),
 ]
+# Só mostra o que foi instalado; SERVICOS vem do setup.sh (vazio = mostra tudo).
+_INSTALADOS = {s for s in os.environ.get("SERVICOS", "").split(",") if s}
+_ESCOLHA = {"Immich": "fotos", "Livros": "livros", "Pi-hole": "rede", "Homarr": "homarr", "Portainer": "portainer"}
+if _INSTALADOS:
+    SERVICES_LIST = [s for s in SERVICES_LIST if _ESCOLHA.get(s[0], "filmes") in _INSTALADOS]
 # ─── Projetos pessoais (projects/) ───────────────────────────────────────────
 # Lidos de projects/projetos.json (local, fora do git; ver projetos.exemplo.json).
 # Chave = identificador curto usado nos comandos do bot.

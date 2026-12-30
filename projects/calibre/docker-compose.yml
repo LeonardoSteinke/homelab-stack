@@ -1,0 +1,31 @@
+# Biblioteca de livros + Send to Kindle (Calibre-Web Automated).
+# Acesso: http://livros.lab (nginx-proxy) ou http://<IP-LAN>:8083. Sem exposição pública.
+# Versão fixada: a 5.x reescreveu o app; ler as notas e fazer backup antes de migrar.
+# data/ entra no backup diário (backup.sh). Arquivos em data/ingest são APAGADOS após importar.
+
+name: calibre
+
+services:
+  calibre-web:
+    container_name: calibre_web
+    image: crocodilestick/calibre-web-automated:v4.0.8
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-America/Sao_Paulo}
+      NETWORK_SHARE_MODE: "false"
+    volumes:
+      - ./data/config:/config
+      - ./data/library:/calibre-library
+      - ./data/ingest:/cwa-book-ingest
+    ports:
+      - "0.0.0.0:8083:8083"
+    restart: unless-stopped
+    mem_limit: 1536m
+    cpus: ${CALIBRE_CPUS:-2}
+    networks: [proxy_net]
+
+networks:
+  proxy_net:
+    external: true
+    name: ${PROXY_NETWORK:-media_server_media_net}   # preenchido pelo setup.sh
