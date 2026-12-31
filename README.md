@@ -5,6 +5,7 @@
   <img src="https://img.shields.io/badge/linux-x86--64-1f3a3d" alt="Linux x86-64">
   <a href="LICENSE"><img src="https://img.shields.io/badge/licen%C3%A7a-MIT-d9603b" alt="Licença MIT"></a>
   <a href="https://buymeacoffee.com/leonardosteinke"><img src="https://img.shields.io/badge/apoiar-um%20caf%C3%A9-ffdd00?logo=buymeacoffee&logoColor=black" alt="Apoiar com um café"></a>
+  <a href="https://www.linkedin.com/in/leonardo-steinke/"><img src="https://img.shields.io/badge/LinkedIn-conectar-0a66c2" alt="Conectar no LinkedIn"></a>
 </p>
 
 Filmes num serviço, fotos em outro, livros em outro, e uma mensalidade para cada um. O HomeLab junta isso num computador seu, que pode ser aquele parado na gaveta: ele guarda, organiza, bloqueia anúncios, publica os seus projetos na internet e conversa com você pelo Telegram.
@@ -98,6 +99,10 @@ Achou um erro? Abra uma issue com o serviço, o que esperava e o trecho do log, 
 O HomeLab é gratuito. Se ele aposentou uma mensalidade sua, um café ajuda a mantê-lo:
 
 <a href="https://buymeacoffee.com/leonardosteinke"><img src="https://img.shields.io/badge/Me%20pague%20um%20caf%C3%A9-ffdd00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Me pague um café"></a>
+
+## Contato
+
+Feito por Leonardo Steinke. Vamos nos conectar no [LinkedIn](https://www.linkedin.com/in/leonardo-steinke/).
 
 ## Licença
 
